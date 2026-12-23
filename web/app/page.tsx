@@ -1,0 +1,675 @@
+"use client";
+import { useEffect, useState, FormEvent } from "react";
+import {
+  Activity,
+  ArrowRight,
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Flag,
+  Globe2,
+  Layers3,
+  Mail,
+  Play,
+  Plus,
+  Radio,
+  Search,
+  Settings2,
+  Target,
+  Users,
+  X,
+} from "lucide-react";
+type Config = {
+  name: string;
+  market: string;
+  icp: string;
+  signals: string;
+  value: string;
+  criteria: { name: string; weight: number }[];
+};
+type Lead = {
+  id: number;
+  name: string;
+  domain: string;
+  score: number;
+  fit: boolean;
+  campaign_id: number;
+  evidence: { id: number; criterion: string; url: string; fact: string }[];
+};
+type Person = {
+  id: number;
+  name: string;
+  role: string;
+  email: string;
+  url: string;
+  quote: string;
+  company: string;
+  campaign_id: number;
+};
+type Draft = {
+  id: number;
+  company: string;
+  status: string;
+  body: string;
+  url: string;
+  fact: string;
+  followup: string | null;
+  campaign_id: number;
+};
+type Run = {
+  id: number;
+  status: string;
+  total: number;
+  done: number;
+  error: string;
+  created_at: string;
+  campaign_id: number;
+};
+type Data = {
+  campaigns: { id: number; config: Config }[];
+  companies: Lead[];
+  contacts: Person[];
+  outreach: Draft[];
+  runs: Run[];
+  ready: boolean;
+};
+const navigation = [
+  ["Campaigns", Flag],
+  ["Companies", Building2],
+  ["Contacts", Users],
+  ["Outreach", Mail],
+  ["Agent Runs", Activity],
+] as const;
+const empty: Data = {
+  campaigns: [],
+  companies: [],
+  contacts: [],
+  outreach: [],
+  runs: [],
+  ready: false,
+};
+const states: Record<string, string> = {
+  queued: "En cola",
+  running: "En curso",
+  completed: "Completada",
+  failed: "Fallida",
+  pending: "Por aprobar",
+  approved: "Aprobado",
+  rejected: "Rechazado",
+};
+function Radar() {
+  return (
+    <div className="radar" aria-hidden>
+      <div className="grid" />
+      <div className="scope">
+        <i />
+        <i />
+        <i />
+        <i />
+        <span className="beam" />
+        <b />
+        <b />
+        <b />
+        <b />
+      </div>
+    </div>
+  );
+}
+function Empty({ text }: { text: string }) {
+  return (
+    <div className="empty">
+      <Search size={21} />
+      <span>{text}</span>
+    </div>
+  );
+}
+export default function Page() {
+  const [data, setData] = useState<Data>(empty),
+    [tab, setTab] = useState("Campaigns"),
+    [cid, select] = useState(0),
+    [loaded, load] = useState(false),
+    [error, err] = useState(""),
+    [busy, work] = useState(false),
+    [modal, open] = useState(""),
+    [query, filter] = useState(""),
+    [lead, inspect] = useState<Lead | null>(null),
+    [draft, edit] = useState<Draft | null>(null);
+  async function refresh() {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw Error("No se pudo cargar el panel");
+    setData(await r.json());
+    load(true);
+  }
+  useEffect(() => {
+    const update = () => refresh().catch((e) => err(e.message));
+    update();
+    const t = setInterval(update, 5000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        open("");
+        inspect(null);
+        edit(null);
+      }
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+  const campaign =
+      data.campaigns.find((c) => c.id === cid) || data.campaigns[0],
+    c = campaign?.config;
+  const leads = data.companies.filter((x) => x.campaign_id === campaign?.id),
+    people = data.contacts.filter((x) => x.campaign_id === campaign?.id),
+    drafts = data.outreach.filter((x) => x.campaign_id === campaign?.id),
+    runs = data.runs.filter((x) => x.campaign_id === campaign?.id);
+  const active = runs.some((r) => ["queued", "running"].includes(r.status));
+  async function post(path: string, body: unknown) {
+    work(true);
+    err("");
+    try {
+      const r = await fetch("/api/" + path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Visto-Action": "review-console",
+        },
+        body: JSON.stringify(body),
+      });
+      const result = await r.json();
+      if (!r.ok) throw Error(result.error);
+      await refresh();
+      return result;
+    } catch (e) {
+      err(e instanceof Error ? e.message : "Error de conexión");
+      return null;
+    } finally {
+      work(false);
+    }
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget),
+      v = (k: string) => String(f.get(k) || "").trim();
+    const criteria = v("criteria")
+      .split("\n")
+      .map((line) => {
+        const i = line.lastIndexOf("|");
+        return {
+          name: line.slice(0, i).trim(),
+          weight: i > 0 ? Number(line.slice(i + 1)) : 0,
+        };
+      });
+    const id = await post("campaigns", {
+      name: v("name"),
+      market: v("market"),
+      icp: v("icp"),
+      signals: v("signals"),
+      value: v("value"),
+      criteria,
+    });
+    if (id) {
+      select(id);
+      open("");
+      setTab("Campaigns");
+    }
+  }
+  const go = (s: string) => {
+    setTab(s);
+    filter("");
+    err("");
+  };
+  const match = (s: string) => s.toLowerCase().includes(query.toLowerCase());
+  const table = (
+    <div className="table">
+      <div className="tr th">
+        <span>Empresa</span>
+        <span>Dominio</span>
+        <span>Score</span>
+        <span>Ajuste ICP</span>
+      </div>
+      {leads
+        .filter((l) => match(l.name + " " + l.domain))
+        .map((l) => (
+          <button className="tr" key={l.id} onClick={() => inspect(l)}>
+            <strong>{l.name}</strong>
+            <span>{l.domain}</span>
+            <b>{l.score}/100</b>
+            <span>{l.fit ? "Confirmado" : "Sin confirmar"}</span>
+          </button>
+        ))}
+      {!leads.some((l) => match(l.name + " " + l.domain)) && (
+        <Empty
+          text={
+            query
+              ? "Sin coincidencias"
+              : "Las empresas descubiertas aparecerán aquí."
+          }
+        />
+      )}
+    </div>
+  );
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <span className="logo">v</span>visto
+          <span className="branddot">.</span>
+        </div>
+        <div className="workspace">
+          <span className="square">V</span>
+          <div>
+            <strong>Visto</strong>
+            <small>Workspace comercial</small>
+          </div>
+        </div>
+        <label className="navlabel">WORKSPACE</label>
+        <nav>
+          {navigation.map(([s, I]) => (
+            <button
+              key={s}
+              className={tab === s ? "selected" : ""}
+              onClick={() => go(s)}
+            >
+              <I size={17} />
+              {s}
+            </button>
+          ))}
+        </nav>
+        <div className="asidefoot">
+          <span className="avatar">V</span>
+          <div>
+            <strong>Equipo Visto</strong>
+            <small>Sales workspace</small>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <span>Workspace</span>
+          <ChevronRight size={14} />
+          <strong>{tab}</strong>
+          <span className="engine">
+            <i /> Agent console
+          </span>
+        </header>
+        <article>
+          <div className="heading">
+            <div>
+              <div className="eyebrow">SALES INTELLIGENCE</div>
+              <h1>{tab}</h1>
+            </div>
+            <button
+              className="whiteBtn"
+              onClick={() => {
+                err("");
+                open("create");
+              }}
+            >
+              <Plus size={16} />
+              Nueva campaña
+            </button>
+          </div>
+          {error && (
+            <div role="alert" className="alert">
+              {error}
+              <button onClick={() => err("")} aria-label="Cerrar aviso">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {campaign && c ? (
+            <>
+              <div className="switch">
+                <Layers3 size={15} />
+                <select
+                  aria-label="Seleccionar campaña"
+                  value={campaign.id}
+                  onChange={(e) => {
+                    select(+e.target.value);
+                    filter("");
+                  }}
+                >
+                  {data.campaigns.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.config.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} />
+              </div>
+              {tab === "Campaigns" && (
+                <>
+                  <section className="hero">
+                    <Radar />
+                    <div className="herocontent">
+                      <div className="herotag">
+                        <Radio size={14} /> CAMPAÑA DE PROSPECCIÓN
+                      </div>
+                      <h2>{c.name}</h2>
+                      <div className="market">
+                        <Globe2 size={15} />
+                        {c.market}
+                        <span>·</span> B2B Outreach
+                      </div>
+                      <div className="actions">
+                        <button
+                          className="primary"
+                          disabled={busy || active}
+                          onClick={async () => {
+                            if (
+                              await post(
+                                "campaigns/" + campaign.id + "/runs",
+                                {},
+                              )
+                            )
+                              go("Agent Runs");
+                          }}
+                        >
+                          <Play size={14} fill="currentColor" />
+                          {active ? "Búsqueda en curso" : "Ejecutar búsqueda"}
+                        </button>
+                        <button className="ghost" onClick={() => open("icp")}>
+                          <Settings2 size={15} />
+                          Ver ICP
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                  <div className="metrics">
+                    {[
+                      [Building2, "Empresas", leads.length, "Companies"],
+                      [Users, "Contactos", people.length, "Contacts"],
+                      [
+                        Mail,
+                        "Por aprobar",
+                        drafts.filter((x) => x.status === "pending").length,
+                        "Outreach",
+                      ],
+                      [Activity, "Ejecuciones", runs.length, "Agent Runs"],
+                    ].map(([Icon, title, num, t], i) => {
+                      const I = Icon as typeof Users;
+                      return (
+                        <button
+                          className="metric"
+                          key={i}
+                          onClick={() => go(String(t))}
+                        >
+                          <div>
+                            <span className={"icon i" + i}>
+                              <I size={17} />
+                            </span>
+                            <ArrowRight size={14} />
+                          </div>
+                          <strong>{String(num)}</strong>
+                          <small>{String(title)}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+              <section className="panel">
+                <div className="panelhead">
+                  <h3>
+                    {tab === "Campaigns"
+                      ? "Empresas descubiertas"
+                      : {
+                          Companies: "Empresas descubiertas",
+                          Contacts: "Contactos profesionales",
+                          Outreach: "Revisión de mensajes",
+                          "Agent Runs": "Historial de ejecuciones",
+                        }[tab]}
+                  </h3>
+                  {tab === "Campaigns" ? (
+                    <button className="link" onClick={() => go("Companies")}>
+                      Ver empresas <ArrowRight size={14} />
+                    </button>
+                  ) : tab === "Companies" ? (
+                    <label className="search">
+                      <Search size={14} />
+                      <input
+                        placeholder="Buscar empresa"
+                        value={query}
+                        onChange={(e) => filter(e.target.value)}
+                      />
+                    </label>
+                  ) : null}
+                </div>
+                {(tab === "Companies" || tab === "Campaigns") && table}
+                {tab === "Contacts" &&
+                  (people.length ? (
+                    people.map((p) => (
+                      <div className="row" key={p.id}>
+                        <div>
+                          <strong>{p.name}</strong>
+                          <small>
+                            {p.role} · {p.company} ·{" "}
+                            {p.email || "Sin correo público"}
+                          </small>
+                          <small>“{p.quote}”</small>
+                        </div>
+                        <a href={p.url} target="_blank" rel="noreferrer">
+                          Fuente ↗
+                        </a>
+                      </div>
+                    ))
+                  ) : (
+                    <Empty text="Todavía no hay contactos con fuente pública." />
+                  ))}
+                {tab === "Outreach" &&
+                  (drafts.length ? (
+                    drafts.map((d) => (
+                      <button
+                        className="row"
+                        key={d.id}
+                        onClick={() => edit({ ...d })}
+                      >
+                        <div>
+                          <strong>{d.company}</strong>
+                          <small>
+                            {states[d.status]}
+                            {d.followup ? " · Seguimiento " + d.followup : ""}
+                          </small>
+                        </div>
+                        <ChevronRight size={16} />
+                      </button>
+                    ))
+                  ) : (
+                    <Empty text="Los borradores para aprobación aparecerán aquí." />
+                  ))}
+                {tab === "Agent Runs" &&
+                  (runs.length ? (
+                    runs.map((r) => (
+                      <div className="row" key={r.id}>
+                        <div>
+                          <strong>
+                            Ejecución #{r.id} · {states[r.status]}
+                          </strong>
+                          <small>
+                            {new Date(r.created_at).toLocaleString("es-MX")} ·{" "}
+                            {r.done} de {r.total} empresas investigadas
+                          </small>
+                          {r.error && <small>{r.error}</small>}
+                        </div>
+                        <Activity size={18} />
+                      </div>
+                    ))
+                  ) : (
+                    <Empty text="Todavía no se ejecutaron búsquedas en esta campaña." />
+                  ))}
+              </section>
+            </>
+          ) : (
+            <Empty
+              text={loaded ? "Creá tu primera campaña." : "Cargando campañas…"}
+            />
+          )}
+        </article>
+      </main>
+      {(modal || lead || draft) && (
+        <div className="overlay">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              modal === "create"
+                ? "Nueva campaña"
+                : modal === "icp"
+                  ? "Perfil de campaña"
+                  : lead?.name || "Revisar mensaje"
+            }
+            className="dialog"
+          >
+            <button
+              className="close"
+              aria-label="Cerrar"
+              onClick={() => {
+                open("");
+                inspect(null);
+                edit(null);
+              }}
+            >
+              <X size={19} />
+            </button>
+            {modal === "create" && (
+              <form onSubmit={submit}>
+                <h2>Nueva campaña</h2>
+                {[
+                  ["name", "Nombre"],
+                  ["market", "Mercado objetivo"],
+                  ["icp", "Perfil de cliente ideal"],
+                  ["signals", "Señales comerciales"],
+                  ["value", "Propuesta de valor"],
+                  [
+                    "criteria",
+                    "Criterios y pesos · uno por línea, nombre | peso",
+                  ],
+                ].map(([k, label], i) => (
+                  <label key={k}>
+                    {label}
+                    {i < 2 ? (
+                      <input name={k} required />
+                    ) : (
+                      <textarea
+                        name={k}
+                        required
+                        defaultValue={
+                          k === "criteria" ? "Ecommerce propio | 100" : ""
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+                <button disabled={busy} className="primary">
+                  Crear campaña
+                </button>
+              </form>
+            )}
+            {modal === "icp" && c && (
+              <>
+                <Target size={24} />
+                <h2>Perfil de campaña</h2>
+                {[
+                  ["Mercado", c.market],
+                  ["Cliente ideal", c.icp],
+                  ["Señales comerciales", c.signals],
+                  ["Propuesta de valor", c.value],
+                ].map(([k, v]) => (
+                  <p key={k}>
+                    <strong>{k}</strong>
+                    <br />
+                    {v}
+                  </p>
+                ))}
+                <h3>Criterios de scoring</h3>
+                {c.criteria.map((k) => (
+                  <div className="row" key={k.name}>
+                    {k.name}
+                    <b>{k.weight} pts</b>
+                  </div>
+                ))}
+              </>
+            )}
+            {lead && (
+              <>
+                <h2>{lead.name}</h2>
+                <p>
+                  {lead.domain} · {lead.score}/100 ·{" "}
+                  {lead.fit ? "ICP confirmado" : "ICP sin confirmar"}
+                </p>
+                <h3>Evidencia recopilada</h3>
+                {lead.evidence.map((f) => (
+                  <p key={f.id}>
+                    <strong>{f.criterion}</strong>
+                    <br />
+                    {f.fact}
+                    <br />
+                    <a href={f.url} target="_blank" rel="noreferrer">
+                      Consultar fuente ↗
+                    </a>
+                  </p>
+                ))}
+              </>
+            )}
+            {draft && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (await post("outreach/" + draft.id, draft)) edit(null);
+                }}
+              >
+                <h2>Revisar mensaje</h2>
+                <p>{draft.company}</p>
+                <label>
+                  Borrador
+                  <textarea
+                    required
+                    rows={6}
+                    value={draft.body}
+                    onChange={(e) => edit({ ...draft, body: e.target.value })}
+                  />
+                </label>
+                <p>
+                  {draft.fact}
+                  <br />
+                  <a href={draft.url} target="_blank" rel="noreferrer">
+                    Consultar fuente ↗
+                  </a>
+                </p>
+                <label>
+                  Decisión
+                  <select
+                    value={draft.status}
+                    onChange={(e) => edit({ ...draft, status: e.target.value })}
+                  >
+                    {["pending", "approved", "rejected"].map((s) => (
+                      <option key={s} value={s}>
+                        {states[s]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Fecha de seguimiento
+                  <input
+                    type="date"
+                    value={draft.followup || ""}
+                    onChange={(e) =>
+                      edit({ ...draft, followup: e.target.value })
+                    }
+                  />
+                </label>
+                <button disabled={busy} className="primary">
+                  Guardar revisión
+                </button>
+              </form>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

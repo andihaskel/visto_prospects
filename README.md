@@ -1,0 +1,69 @@
+# Visto · Prospección comercial
+
+MVP de uso interno para descubrir marcas, revisar su encaje comercial y aprobar un primer contacto. La campaña inicial es Visto México. La base arranca sin empresas, personas ni mensajes de ejemplo.
+
+## Arquitectura
+
+Next.js y TypeScript sirven un panel en español. El navegador llama a la API por el mismo origen. Go concentra las reglas de negocio y ejecuta un único worker lógico. PostgreSQL guarda la cola, los resultados, las fuentes y las decisiones. La clave de OpenAI se usa exclusivamente en el servidor.
+
+| Entidad | Responsabilidad |
+| --- | --- |
+| businesses | Organización propietaria de las campañas |
+| campaigns | Mercado, ICP, señales, propuesta y criterios ponderados |
+| companies | Identidad compartida por dominio, normalizado a minúsculas y sin www |
+| leads | Relación campaña–empresa con puntaje, ajuste al ICP y ejecución más reciente |
+| contacts | Nombre, cargo, correo profesional opcional, pasaje citado y URL |
+| evidence | Hallazgo, criterio y enlace para la revisión humana |
+| outreach | Borrador por lead, evidencia utilizada, estado y fecha de seguimiento |
+| runs, tasks | Estado de búsqueda, intentos y checkpoint por empresa |
+
+## Ejecución del agente
+
+1. Crear una campaña con criterios que sumen 100 puntos. Ejecutar una búsqueda desde Campaigns.
+2. Go persiste la ejecución y exige una búsqueda web en Responses API. Solicita hasta cinco dominios por ejecución y comunica los ya investigados.
+3. Contrasta las URLs devueltas con las fuentes o citas registradas por la herramienta. Guarda dominios únicos y sus tareas de investigación en una transacción.
+4. Investiga cada empresa por separado. Los criterios sin evidencia aceptada aportan cero. El ajuste al ICP requiere evidencia del mercado y del perfil. El score suma cada peso como máximo una vez.
+5. Guarda la evaluación, los hallazgos, los contactos documentados y el checkpoint juntos. Los correos deben figurar en el pasaje devuelto y pertenecer al dominio de la empresa. El modelo interpreta los sitios y la persona revisora puede consultar los originales. El filtro de URLs verifica procedencia, no la veracidad de cada afirmación.
+6. Si confirma el ICP, prepara un mensaje pendiente con un hallazgo y la propuesta de campaña. Desde Outreach se puede editar, aprobar, rechazar y fijar seguimiento. No existe un transporte de envío.
+7. Agent Runs muestra progreso y fallos. La cola reintenta cada etapa hasta tres veces. El advisory lock se libera al desconectarse el worker. Una ejecución interrumpida continúa a partir de sus tareas pendientes. El historial de evidencia se conserva cuando se vuelve a evaluar una empresa.
+
+## Arranque local
+
+Requiere Go 1.24+, Node.js 22.12+ con npm y PostgreSQL. Para usar el PostgreSQL del compose, desde este directorio ejecutar:
+
+```sh
+export POSTGRES_PASSWORD='cambiar-por-una-clave-local'
+docker compose up -d db
+export DATABASE_URL="postgres://visto:${POSTGRES_PASSWORD}@127.0.0.1:5432/visto?sslmode=disable"
+```
+
+Si ya existe una base, configurar DATABASE_URL para esa instancia. Las tablas y la campaña inicial se crean al iniciar la API. Proporcionar OPENAI_API_KEY mediante el gestor de secretos del entorno. OPENAI_MODEL es opcional y por defecto vale gpt-4.1. La cuenta necesita acceso a Responses API con web_search y salidas estructuradas.
+
+```sh
+cd api
+go run .
+```
+
+En otra terminal, desde la raíz del proyecto:
+
+```sh
+cd web
+npm ci
+npm run dev -- --hostname 127.0.0.1
+```
+
+Abrir http://localhost:3000. La API escucha en 127.0.0.1:8090. LISTEN_ADDR y API_ORIGIN permiten cambiar el enlace. La consola está pensada para acceso local o detrás de un control de acceso privado. La primera versión usa un workspace compartido, sin cuentas ni roles.
+
+## Verificación
+
+```sh
+cd web && npm run build
+```
+
+Desde api, ejecutar el test de integración contra una base de prueba. Crea un esquema aislado y lo elimina al finalizar. Prueba HTTP con respuestas de OpenAI controladas y persistencia real en PostgreSQL.
+
+```sh
+TEST_DATABASE_URL="$DATABASE_URL" go test -v ./...
+```
+
+Para verificar el proveedor real, seleccionar Visto México, ejecutar la búsqueda y esperar el estado Completada. Abrir una empresa para contrastar sus fuentes. Una búsqueda puede finalizar con cero coincidencias.

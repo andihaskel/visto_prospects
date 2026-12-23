@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: visto
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD}
+      POSTGRES_DB: visto
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - visto_data:/var/lib/postgresql/data
+volumes:
+  visto_data:

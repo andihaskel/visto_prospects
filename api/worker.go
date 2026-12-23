@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+)
+
+func worker() {
+	for {
+		worked, err := tick()
+		if err != nil {
+			log.Print(err)
+		}
+		if !worked || err != nil {
+			time.Sleep(2 * time.Second)
+		}
+	}
+}
+
+// A session lock is released automatically when the process disconnects.
+func tick() (bool, error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	var locked bool
+	if err = conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(742013)").Scan(&locked); err != nil || !locked {
+		return false, err
+	}
+	defer conn.ExecContext(ctx, "SELECT pg_advisory_unlock(742013)")
+	var id, campaign, attempts int
+	var discovered bool
+	var raw []byte
+	err = conn.QueryRowContext(ctx, `SELECT r.id,r.campaign_id,r.discovered,r.attempts,c.config FROM runs r JOIN campaigns c ON c.id=r.campaign_id WHERE r.status IN ('queued','running') AND available_at<=now() ORDER BY r.id LIMIT 1`).Scan(&id, &campaign, &discovered, &attempts, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = conn.ExecContext(ctx, "UPDATE runs SET status='running' WHERE id=$1", id); err != nil {
+		return false, err
+	}
+	err = step(conn, id, campaign, discovered, raw)
+	if err != nil {
+		state := "queued"
+		if attempts >= 2 {
+			state = "failed"
+		}
+		_, updateErr := conn.ExecContext(ctx, "UPDATE runs SET status=$2,error=$3,attempts=attempts+1,available_at=now()+interval '20 seconds' WHERE id=$1", id, state, err.Error())
+		if updateErr != nil {
+			return false, updateErr
+		}
+		return true, err
+	}
+	return true, nil
+}
+func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
+	ctx := context.Background()
+	if !discovered {
+		var found struct{ Companies []Candidate }
+		var known string
+		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(c.domain, ', '),'') FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1", campaign).Scan(&known); err != nil {
+			return err
+		}
+		sources, err := search("Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), discovery, &found)
+		if err != nil {
+			return err
+		}
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for i, c := range found.Companies {
+			if i >= 5 {
+				break
+			}
+			host := domain(c.URL)
+			if !sources[c.URL] || host == "" || c.Name == "" {
+				continue
+			}
+			var company int
+			err = tx.QueryRow("INSERT INTO companies(name,domain) VALUES($1,$2) ON CONFLICT(domain) DO UPDATE SET domain=excluded.domain RETURNING id", c.Name, host).Scan(&company)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("INSERT INTO tasks(run_id,company_id,source_url) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id, company, c.URL); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec("UPDATE runs SET discovered=true,attempts=0,error='' WHERE id=$1", id); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	var company int
+	var name, host, source string
+	err := conn.QueryRowContext(ctx, "SELECT c.id,c.name,c.domain,t.source_url FROM tasks t JOIN companies c ON c.id=t.company_id WHERE run_id=$1 AND NOT done ORDER BY c.id LIMIT 1", id).Scan(&company, &name, &host, &source)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = conn.ExecContext(ctx, "UPDATE runs SET status='completed',error='' WHERE id=$1", id)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var r Research
+	sources, err := search(fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
+	if err != nil {
+		return err
+	}
+	var c Config
+	if err = json.Unmarshal(raw, &c); err != nil {
+		return err
+	}
+	weights := map[string]int{}
+	for _, k := range c.Criteria {
+		weights[k.Name] = k.Weight
+	}
+	facts := []Fact{}
+	score := 0
+	fit := false
+	seen := map[string]bool{}
+	for _, f := range r.Evidence {
+		weight, ok := weights[f.Criterion]
+		if !sources[f.URL] || domain(f.URL) != host || f.Fact == "" || (!ok && f.Criterion != "ICP") {
+			continue
+		}
+		facts = append(facts, f)
+		if !seen[f.Criterion] {
+			score += weight
+			seen[f.Criterion] = true
+		}
+		if f.Criterion == "ICP" {
+			fit = true
+		}
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var lead int
+	err = tx.QueryRow(`INSERT INTO leads(campaign_id,company_id,score,fit,run_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(campaign_id,company_id) DO UPDATE SET score=excluded.score,fit=excluded.fit,run_id=excluded.run_id RETURNING id`, campaign, company, score, fit, id).Scan(&lead)
+	if err != nil {
+		return err
+	}
+	facts = append(facts, Fact{"Descubrimiento", "Dominio oficial encontrado durante la búsqueda", source})
+	for i, f := range facts {
+		var eid int
+		err = tx.QueryRow(`INSERT INTO evidence(lead_id,criterion,fact,url) VALUES($1,$2,$3,$4) ON CONFLICT(lead_id,criterion,fact,url) DO UPDATE SET url=excluded.url RETURNING id`, lead, f.Criterion, f.Fact, f.URL).Scan(&eid)
+		if err != nil {
+			return err
+		}
+		if i == 0 && fit {
+			body := fmt.Sprintf("Hola, equipo de %s. %s. Desde Visto nos gustaría conversar sobre esta propuesta: %s. ¿Podemos coordinar una reunión breve?", name, f.Fact, c.Value)
+			_, err = tx.Exec("INSERT INTO outreach(lead_id,evidence_id,body) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO NOTHING", lead, eid, body)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for _, p := range r.Contacts {
+		if validContact(p, host, sources) {
+			_, err = tx.Exec("INSERT INTO contacts(company_id,name,role,email,url,quote) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", company, p.Name, p.Role, p.Email, p.URL, p.Quote)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.Exec("UPDATE tasks SET done=true WHERE run_id=$1 AND company_id=$2", id, company); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE runs SET attempts=0,error='' WHERE id=$1", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
