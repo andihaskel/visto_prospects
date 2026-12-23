@@ -13,3 +13,7 @@ CREATE TABLE IF NOT EXISTS evidence(id serial PRIMARY KEY,lead_id int NOT NULL R
 CREATE TABLE IF NOT EXISTS contacts(id serial PRIMARY KEY,company_id int NOT NULL REFERENCES companies,name text NOT NULL,role text NOT NULL,email text NOT NULL,url text NOT NULL,UNIQUE(company_id,name,role,email));
 CREATE TABLE IF NOT EXISTS outreach(id serial PRIMARY KEY,lead_id int UNIQUE NOT NULL REFERENCES leads,evidence_id int NOT NULL REFERENCES evidence,body text NOT NULL,status text NOT NULL DEFAULT 'pending',followup date);
 ALTER TABLE contacts ADD COLUMN IF NOT EXISTS quote text NOT NULL DEFAULT '';
+
+-- Older runs have no reliable spending history. A NULL cap blocks further charges.
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS budget_cents integer CHECK (budget_cents > 0);
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS reserved_cents integer NOT NULL DEFAULT 0 CHECK (reserved_cents >= 0);

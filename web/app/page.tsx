@@ -57,6 +57,8 @@ type Draft = {
   campaign_id: number;
 };
 type Run = {
+  reserved_cents: number;
+  budget_cents: number | null;
   id: number;
   status: string;
   total: number;
@@ -92,6 +94,7 @@ const states: Record<string, string> = {
   queued: "En cola",
   running: "En curso",
   completed: "Completada",
+  budget_exhausted: "Tope alcanzado",
   failed: "Fallida",
   pending: "Por aprobar",
   approved: "Aprobado",
@@ -491,6 +494,7 @@ export default function Page() {
                             {new Date(r.created_at).toLocaleString("es-MX")} ·{" "}
                             {r.done} de {r.total} empresas investigadas
                           </small>
+                          {r.budget_cents !== null && <small>Presupuesto reservado: USD {(r.reserved_cents / 100).toFixed(2)} de {(r.budget_cents / 100).toFixed(2)}</small>}
                           {r.error && <small>{r.error}</small>}
                         </div>
                         <Activity size={18} />

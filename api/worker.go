@@ -54,6 +54,9 @@ func tick() (bool, error) {
 		if attempts >= 2 {
 			state = "failed"
 		}
+		if errors.Is(err, errBudget) {
+			state = "budget_exhausted"
+		}
 		_, updateErr := conn.ExecContext(ctx, "UPDATE runs SET status=$2,error=$3,attempts=attempts+1,available_at=now()+interval '20 seconds' WHERE id=$1", id, state, err.Error())
 		if updateErr != nil {
 			return false, updateErr
@@ -70,7 +73,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(c.domain, ', '),'') FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1", campaign).Scan(&known); err != nil {
 			return err
 		}
-		sources, err := search("Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), discovery, &found)
+		sources, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), discovery, &found)
 		if err != nil {
 			return err
 		}
@@ -112,7 +115,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		return err
 	}
 	var r Research
-	sources, err := search(fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
+	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
 	if err != nil {
 		return err
 	}

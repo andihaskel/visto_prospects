@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,6 +81,13 @@ func TestCampaignFlow(t *testing.T) {
 	defer func() { http.DefaultTransport = orig }()
 	http.DefaultTransport = transportFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
+		var settings struct {
+			MaxToolCalls    int `json:"max_tool_calls"`
+			MaxOutputTokens int `json:"max_output_tokens"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&settings); err != nil || settings.MaxToolCalls != 1 || settings.MaxOutputTokens != maxOutputTokens {
+			t.Fatal("faltan los límites por petición", err)
+		}
 		if req.URL.String() != "https://api.openai.com/v1/responses" {
 			t.Fatal(req.URL)
 		}
@@ -112,5 +120,29 @@ func TestCampaignFlow(t *testing.T) {
 	w = invoke(state, "", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Mensaje revisado") {
 		t.Fatal(w.Body.String())
+	}
+
+	// A timeout may already have incurred charges. On retry the worker must
+	// consult the persisted balance before contacting the provider again.
+	t.Setenv("OPENAI_RUN_BUDGET_CENTS", "6")
+	next := invoke(run, cid, "{}")
+	if next.Code != 200 {
+		t.Fatal(next.Body.String())
+	}
+	runID := strings.TrimSpace(next.Body.String())
+	http.DefaultTransport = transportFunc(func(*http.Request) (*http.Response, error) { calls++; return nil, context.DeadlineExceeded })
+	if _, err = tick(); err == nil {
+		t.Fatal("se esperaba el timeout")
+	}
+	if _, err = db.Exec("UPDATE runs SET available_at=now() WHERE id=$1", runID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tick(); !errors.Is(err, errBudget) {
+		t.Fatalf("se esperaba el corte de presupuesto: %v", err)
+	}
+	var stopped bool
+	err = db.QueryRow("SELECT status='budget_exhausted' AND reserved_cents=6 AND budget_cents=6 FROM runs WHERE id=$1", runID).Scan(&stopped)
+	if err != nil || !stopped || calls != 3 {
+		t.Fatal("se envió una solicitud sin presupuesto", err, calls)
 	}
 }

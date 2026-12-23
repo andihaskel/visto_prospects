@@ -117,7 +117,21 @@ func run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id int
-	err := db.QueryRow("INSERT INTO runs(campaign_id) SELECT id FROM campaigns WHERE id::text=$1 ON CONFLICT DO NOTHING RETURNING id", r.PathValue("id")).Scan(&id)
+	budget, err := runBudgetCents()
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
+	price, err := reserveCents(env("OPENAI_MODEL", "gpt-4o-mini-2024-07-18"))
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
+	if price > budget {
+		fail(w, 503, "El tope configurado no alcanza para una consulta con el modelo seleccionado")
+		return
+	}
+	err = db.QueryRow("INSERT INTO runs(campaign_id,budget_cents) SELECT id,$2 FROM campaigns WHERE id::text=$1 ON CONFLICT DO NOTHING RETURNING id", r.PathValue("id"), budget).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 409, "Campaña inexistente o con una ejecución activa")
 		return
@@ -161,7 +175,7 @@ func state(w http.ResponseWriter, r *http.Request) {
 		"companies": `SELECT l.id,l.campaign_id,c.name,c.domain,l.score,l.fit,l.run_id,coalesce((SELECT json_agg(e ORDER BY e.id) FROM evidence e WHERE e.lead_id=l.id),'[]') evidence FROM leads l JOIN companies c ON c.id=l.company_id ORDER BY l.score DESC,c.name`,
 		"contacts":  `SELECT t.*,c.name company,l.campaign_id FROM contacts t JOIN companies c ON c.id=t.company_id JOIN leads l ON l.company_id=c.id ORDER BY t.name`,
 		"outreach":  `SELECT o.*,l.campaign_id,c.name company,e.url,e.fact FROM outreach o JOIN leads l ON l.id=o.lead_id JOIN companies c ON c.id=l.company_id JOIN evidence e ON e.id=o.evidence_id ORDER BY o.id DESC`,
-		"runs":      `SELECT r.id,r.campaign_id,r.status,r.error,r.created_at,count(t.company_id) total,count(t.company_id) FILTER(WHERE t.done) done FROM runs r LEFT JOIN tasks t ON t.run_id=r.id GROUP BY r.id ORDER BY r.id DESC LIMIT 500`,
+		"runs":      `SELECT r.id,r.campaign_id,r.status,r.error,r.created_at,r.budget_cents,r.reserved_cents,count(t.company_id) total,count(t.company_id) FILTER(WHERE t.done) done FROM runs r LEFT JOIN tasks t ON t.run_id=r.id GROUP BY r.id ORDER BY r.id DESC LIMIT 500`,
 	}
 	out := map[string]any{"ready": os.Getenv("OPENAI_API_KEY") != ""}
 	for k, q := range queries {
