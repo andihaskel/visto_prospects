@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -37,23 +38,49 @@ func env(k, v string) string {
 	}
 	return v
 }
+func openAIKey() string { return env("OPENAI_API_KEY", os.Getenv("VISTO_PROSPECTS_OPEN_API_KEY")) }
+
 func main() {
 	var err error
 	db, err = sql.Open("postgres", os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err = db.Exec(schema); err != nil {
-		log.Fatal(err)
+	db.SetMaxOpenConns(3)
+	db.SetMaxIdleConns(1)
+	// Production schema is provisioned in the dedicated Supabase namespace.
+	if os.Getenv("VERCEL") == "" && len(os.Args) == 1 {
+		if _, err = db.Exec(schema); err != nil {
+			log.Fatal(err)
+		}
 	}
-	go worker()
+	if len(os.Args) == 2 && os.Args[1] == "worker" {
+		worker()
+		return
+	}
+	if os.Getenv("VERCEL") == "" {
+		go worker()
+	}
 	http.HandleFunc("GET /api/state", state)
 	http.HandleFunc("POST /api/campaigns", create)
 	http.HandleFunc("POST /api/campaigns/{id}/runs", run)
 	http.HandleFunc("POST /api/outreach/{id}", review)
-	log.Fatal(http.ListenAndServe(env("LISTEN_ADDR", "127.0.0.1:8090"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	addr := env("LISTEN_ADDR", "127.0.0.1:8090")
+	if port := os.Getenv("PORT"); port != "" {
+		addr = ":" + port
+	}
+	log.Fatal(http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
+		if os.Getenv("VERCEL") != "" {
+			user, pass, ok := r.BasicAuth()
+			expected := os.Getenv("SDR_PANEL_PASSWORD")
+			if !ok || expected == "" || user != "visto" || subtle.ConstantTimeCompare([]byte(pass), []byte(expected)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Visto SDR", charset="UTF-8"`)
+				fail(w, 401, "Acceso privado")
+				return
+			}
+		}
 		if r.Method == "POST" && r.Header.Get("X-Visto-Action") != "review-console" {
 			fail(w, 403, "Solicitud inválida")
 			return
@@ -112,7 +139,7 @@ func create(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(id)
 }
 func run(w http.ResponseWriter, r *http.Request) {
-	if os.Getenv("OPENAI_API_KEY") == "" {
+	if openAIKey() == "" {
 		fail(w, 503, "Configurá OPENAI_API_KEY en el servidor para ejecutar la búsqueda web.")
 		return
 	}
@@ -177,7 +204,7 @@ func state(w http.ResponseWriter, r *http.Request) {
 		"outreach":  `SELECT o.*,l.campaign_id,c.name company,e.url,e.fact FROM outreach o JOIN leads l ON l.id=o.lead_id JOIN companies c ON c.id=l.company_id JOIN evidence e ON e.id=o.evidence_id ORDER BY o.id DESC`,
 		"runs":      `SELECT r.id,r.campaign_id,r.status,r.error,r.created_at,r.budget_cents,r.reserved_cents,count(t.company_id) total,count(t.company_id) FILTER(WHERE t.done) done FROM runs r LEFT JOIN tasks t ON t.run_id=r.id GROUP BY r.id ORDER BY r.id DESC LIMIT 500`,
 	}
-	out := map[string]any{"ready": os.Getenv("OPENAI_API_KEY") != ""}
+	out := map[string]any{"ready": openAIKey() != ""}
 	for k, q := range queries {
 		var data json.RawMessage
 		if err := db.QueryRow("SELECT coalesce(json_agg(x),'[]') FROM (" + q + ") x").Scan(&data); err != nil {

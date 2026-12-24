@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "panel": { "root": "web/", "framework": "nextjs" },
+    "backend": { "root": "api/", "framework": "go" }
+  },
+  "daemons": {
+    "worker": { "root": "api/", "entrypoint": "Dockerfile.worker", "instances": { "iad1": 1 } }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/(.*)", "destination": { "service": "panel" } }
+  ]
+}

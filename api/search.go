@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -65,7 +64,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("OPENAI_API_KEY"))
+	req.Header.Set("Authorization", "Bearer "+openAIKey())
 	req.Header.Set("Content-Type", "application/json")
 	if err = reserveRequest(conn, id, cents); err != nil {
 		return nil, err
