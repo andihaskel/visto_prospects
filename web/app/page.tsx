@@ -118,6 +118,54 @@ function Radar() {
     </div>
   );
 }
+type Step = { id: number; at: string; message: string; detail: string };
+function Steps({ run, live }: { run: number; live: boolean }) {
+  const [steps, set] = useState<Step[] | null>(null),
+    [error, err] = useState("");
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const r = await fetch("/api/runs/" + run + "/events", {
+          cache: "no-store",
+        });
+        const body = await r.json();
+        if (!r.ok) throw Error(body.error);
+        set(body);
+        err("");
+      } catch (e) {
+        err(e instanceof Error ? e.message : "Error de conexión");
+      }
+    };
+    load();
+    if (!live) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [run, live]);
+  if (error) return <p role="alert">{error}</p>;
+  if (!steps) return <p>Cargando…</p>;
+  if (!steps.length)
+    return <p>Esta ejecución no tiene pasos registrados.</p>;
+  return (
+    <ol style={{ margin: 0, padding: "12px 24px 16px 44px" }}>
+      {steps.map((s) => (
+        <li key={s.id} style={{ marginBottom: 8, fontSize: 13 }}>
+          <small>{new Date(s.at).toLocaleTimeString("es-MX")}</small>{" "}
+          {s.message}
+          {s.detail && (
+            <details>
+              <summary>Ver detalle</summary>
+              <pre
+                style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+              >
+                {s.detail}
+              </pre>
+            </details>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
 function Empty({ text }: { text: string }) {
   return (
     <div className="empty">
@@ -135,6 +183,7 @@ export default function Page() {
     [busy, work] = useState(false),
     [modal, open] = useState(""),
     [query, filter] = useState(""),
+    [openRun, showRun] = useState(0),
     [lead, inspect] = useState<Lead | null>(null),
     [draft, edit] = useState<Draft | null>(null);
   async function refresh() {
@@ -485,7 +534,8 @@ export default function Page() {
                 {tab === "Agent Runs" &&
                   (runs.length ? (
                     runs.map((r) => (
-                      <div className="row" key={r.id}>
+                      <div key={r.id}>
+                      <div className="row">
                         <div>
                           <strong>
                             Ejecución #{r.id} · {states[r.status]}
@@ -497,7 +547,21 @@ export default function Page() {
                           {r.budget_cents !== null && <small>Presupuesto reservado: USD {(r.reserved_cents / 100).toFixed(2)} de {(r.budget_cents / 100).toFixed(2)}</small>}
                           {r.error && <small>{r.error}</small>}
                         </div>
-                        <Activity size={18} />
+                        <button
+                          className="link"
+                          aria-expanded={openRun === r.id}
+                          onClick={() => showRun(openRun === r.id ? 0 : r.id)}
+                        >
+                          {openRun === r.id ? "Ocultar" : "Paso a paso"}
+                          <Activity size={16} />
+                        </button>
+                      </div>
+                      {openRun === r.id && (
+                        <Steps
+                          run={r.id}
+                          live={["queued", "running"].includes(r.status)}
+                        />
+                      )}
                       </div>
                     ))
                   ) : (

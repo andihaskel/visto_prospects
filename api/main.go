@@ -89,6 +89,7 @@ func main() {
 		go worker()
 	}
 	http.HandleFunc("GET /api/state", state)
+	http.HandleFunc("GET /api/runs/{id}/events", events)
 	http.HandleFunc("POST /api/campaigns", create)
 	http.HandleFunc("POST /api/campaigns/{id}/runs", run)
 	http.HandleFunc("POST /api/outreach/{id}", review)

@@ -113,6 +113,9 @@ func TestCampaignFlow(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal("resultados incorrectos", err)
 	}
+	if w := invoke(events, "1", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Marca aceptada") || !strings.Contains(w.Body.String(), "Marca descartada") {
+		t.Fatal("falta el desglose", w.Body.String())
+	}
 	w := invoke(review, "1", `{"body":"Mensaje revisado","status":"approved","followup":"2027-01-15"}`)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())

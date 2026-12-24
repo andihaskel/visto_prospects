@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 )
 
@@ -57,6 +58,7 @@ func tick() (bool, error) {
 		if errors.Is(err, errBudget) {
 			state = "budget_exhausted"
 		}
+		trace(id, "Error en este paso (intento "+strconv.Itoa(attempts+1)+")", err.Error())
 		_, updateErr := conn.ExecContext(ctx, "UPDATE runs SET status=$2,error=$3,attempts=attempts+1,available_at=now()+interval '20 seconds' WHERE id=$1", id, state, err.Error())
 		if updateErr != nil {
 			return false, updateErr
@@ -91,7 +93,13 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			// The home page is often not the exact page consulted. Research
 			// still requires evidence from consulted pages of this domain.
 			if host == "" || c.Name == "" || !consultedDomain(host, sources) {
-				log.Printf("run %d: candidato descartado: %q %q", id, c.Name, c.URL)
+				reason := "no se consultó ninguna fuente de su dominio"
+				if host == "" {
+					reason = "dirección inválida o no permitida"
+				} else if c.Name == "" {
+					reason = "sin nombre"
+				}
+				trace(id, "Marca descartada: "+c.Name+" — "+reason, c.URL)
 				continue
 			}
 			var company int
@@ -103,6 +111,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 				return err
 			}
 			accepted++
+			trace(id, "Marca aceptada: "+c.Name+" ("+host+")", c.URL)
 		}
 		note := ""
 		if accepted == 0 {
@@ -111,18 +120,24 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if _, err = tx.Exec("UPDATE runs SET discovered=true,attempts=0,error=$2::text,status=CASE WHEN $2::text='' THEN status ELSE 'completed' END WHERE id=$1", id, note); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		trace(id, fmt.Sprintf("Descubrimiento terminado: %d propuestas, %d aceptadas", len(found.Companies), accepted), note)
+		return nil
 	}
 	var company int
 	var name, host, source string
 	err := conn.QueryRowContext(ctx, "SELECT c.id,c.name,c.domain,t.source_url FROM tasks t JOIN companies c ON c.id=t.company_id WHERE run_id=$1 AND NOT done ORDER BY c.id LIMIT 1", id).Scan(&company, &name, &host, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = conn.ExecContext(ctx, "UPDATE runs SET status='completed',error='' WHERE id=$1", id)
+		trace(id, "Ejecución completada", "")
 		return err
 	}
 	if err != nil {
 		return err
 	}
+	trace(id, "Investigando "+name+" ("+host+")", "")
 	var r Research
 	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
 	if err != nil {
@@ -143,6 +158,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	for _, f := range r.Evidence {
 		weight, ok := weights[f.Criterion]
 		if !sources[canonical(f.URL)] || domain(f.URL) != host || f.Fact == "" || (!ok && f.Criterion != "ICP") {
+			trace(id, "Hallazgo descartado de "+name+": "+f.Criterion+" (fuente no consultada, de otro dominio, vacío o criterio desconocido)", f.Fact+"\n"+f.URL)
 			continue
 		}
 		facts = append(facts, f)
@@ -180,7 +196,9 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		}
 	}
 	for _, p := range r.Contacts {
-		if validContact(p, host, sources) {
+		if !validContact(p, host, sources) {
+			trace(id, "Contacto descartado de "+name+": sin cita o fuente verificable", p.Name+" · "+p.Role+"\n"+p.URL)
+		} else {
 			_, err = tx.Exec("INSERT INTO contacts(company_id,name,role,email,url,quote) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", company, p.Name, p.Role, p.Email, p.URL, p.Quote)
 			if err != nil {
 				return err
@@ -193,5 +211,9 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	if _, err = tx.Exec("UPDATE runs SET attempts=0,error='' WHERE id=$1", id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	trace(id, fmt.Sprintf("%s: score %d/100, ICP confirmado: %t", name, score, fit), "")
+	return nil
 }

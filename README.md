@@ -16,6 +16,7 @@ Next.js y TypeScript sirven un panel en español. El navegador llama a la API po
 | evidence | Hallazgo, criterio y enlace para la revisión humana |
 | outreach | Borrador por lead, evidencia utilizada, estado y fecha de seguimiento |
 | runs, tasks | Estado de búsqueda, intentos y checkpoint por empresa |
+| run_events | Desglose paso a paso de cada ejecución, visible en Agent Runs |
 
 ## Ejecución del agente
 

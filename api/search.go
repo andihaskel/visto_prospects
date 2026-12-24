@@ -96,6 +96,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	if err = reserveRequest(conn, id, cents); err != nil {
 		return nil, err
 	}
+	trace(id, "Consulta enviada a OpenAI ("+model+")", prompt)
 	res, err := (&http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return nil, err
@@ -110,7 +111,11 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 		Status string
 		Output []struct {
 			Type, Status string
-			Action       struct{ Sources []struct{ URL string } }
+			Action       struct {
+				Query   string
+				Queries []string
+				Sources []struct{ URL string }
+			}
 			Content      []struct {
 				Type, Text  string
 				Annotations []struct{ URL string }
@@ -126,6 +131,15 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	for _, item := range response.Output {
 		if item.Type == "web_search_call" && item.Status == "completed" {
 			searched = true
+			queries := item.Action.Queries
+			if len(queries) == 0 && item.Action.Query != "" {
+				queries = []string{item.Action.Query}
+			}
+			consulted := []string{}
+			for _, s := range item.Action.Sources {
+				consulted = append(consulted, s.URL)
+			}
+			trace(id, fmt.Sprintf("Búsqueda web: %d fuentes consultadas", len(consulted)), "Búsquedas:\n"+strings.Join(queries, "\n")+"\n\nFuentes:\n"+strings.Join(consulted, "\n"))
 			for _, s := range item.Action.Sources {
 				sources[canonical(s.URL)] = true
 			}
@@ -139,6 +153,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 			}
 		}
 	}
+	trace(id, "Respuesta del modelo (estado: "+response.Status+")", data.String())
 	if !searched || response.Status != "completed" {
 		return nil, errors.New("La búsqueda web no se completó")
 	}
