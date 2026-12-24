@@ -42,6 +42,15 @@ func env(k, v string) string {
 	}
 	return v
 }
+func writeCA() (string, error) {
+	f, err := os.CreateTemp("", "supabase-ca-*.crt")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	_, err = f.WriteString(supabaseCA)
+	return f.Name(), err
+}
 func openAIKey() string { return env("OPENAI_API_KEY", os.Getenv("VISTO_PROSPECTS_OPEN_API_KEY")) }
 
 func main() {
@@ -50,8 +59,13 @@ func main() {
 	if u, parseErr := url.Parse(dsn); parseErr == nil && strings.HasSuffix(u.Hostname(), ".pooler.supabase.com") {
 		q := u.Query()
 		q.Set("sslmode", "verify-full")
-		q.Set("sslinline", "true")
-		q.Set("sslrootcert", supabaseCA)
+		// lib/pq's sslinline also expects a client certificate and key,
+		// so the root CA is passed as a file instead.
+		ca, caErr := writeCA()
+		if caErr != nil {
+			log.Fatal(caErr)
+		}
+		q.Set("sslrootcert", ca)
 		u.RawQuery = q.Encode()
 		dsn = u.String()
 	}
