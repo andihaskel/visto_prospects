@@ -75,3 +75,9 @@ Cada ejecución nueva toma su límite de OPENAI_RUN_BUDGET_CENTS (centavos de US
 Se limita cada solicitud a una llamada web, 2048 tokens de salida y tarifa estándar. Con gpt-4o-mini se reservan USD 0,06 por solicitud, considerando dos ventanas de 128k tokens a USD 0,15 por millón, el bloque web de 8000 tokens, la llamada web y la salida. Con gpt-4.1 se reservan USD 4,30 por solicitud para su ventana mayor. Los modelos sin tarifa registrada quedan bloqueados. Se deben revisar estas reservas si cambia la tarifa de OpenAI. Los runs anteriores a esta migración carecen de historial de gasto y se detienen antes de otra llamada facturable.
 
 Para Supabase, el backend utiliza DATABASE_URL desde el servidor. Elegir conexión directa o session pooler (5432) con TLS. El worker usa locks de sesión, por lo que requiere una conexión que conserve la sesión de PostgreSQL.
+
+## Despliegue del prototipo en Vercel
+
+El proyecto usa la raíz del repositorio. Vercel Services enruta /api/ al servidor Go y el resto del tráfico al panel Next.js. Un daemon en Production ejecuta el worker y conserva los checkpoints en Supabase. El daemon consume la cuota de memoria incluso mientras espera trabajo.
+
+El panel y la API comparten la protección de acceso de Vercel. Mantener Vercel Authentication habilitada para todos los deployments, incluidos los dominios de producción, antes de publicar. Las variables de servidor son DATABASE_URL y OPENAI_API_KEY (también se admite VISTO_PROSPECTS_OPEN_API_KEY). La base debe tener el esquema instalado y el rol dedicado debe tener visto_prospects como search_path.

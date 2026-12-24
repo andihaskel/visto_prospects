@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -72,15 +71,6 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		if os.Getenv("VERCEL") != "" {
-			user, pass, ok := r.BasicAuth()
-			expected := os.Getenv("SDR_PANEL_PASSWORD")
-			if !ok || expected == "" || user != "visto" || subtle.ConstantTimeCompare([]byte(pass), []byte(expected)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="Visto SDR", charset="UTF-8"`)
-				fail(w, 401, "Acceso privado")
-				return
-			}
-		}
 		if r.Method == "POST" && r.Header.Get("X-Visto-Action") != "review-console" {
 			fail(w, 403, "Solicitud inválida")
 			return
