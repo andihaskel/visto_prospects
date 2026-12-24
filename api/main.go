@@ -9,6 +9,7 @@ import (
 	_ "github.com/lib/pq"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +17,10 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed supabase-ca.crt
+var supabaseCA string
+
 var db *sql.DB
 
 type Criterion struct {
@@ -41,7 +46,16 @@ func openAIKey() string { return env("OPENAI_API_KEY", os.Getenv("VISTO_PROSPECT
 
 func main() {
 	var err error
-	db, err = sql.Open("postgres", os.Getenv("DATABASE_URL"))
+	dsn := os.Getenv("DATABASE_URL")
+	if u, parseErr := url.Parse(dsn); parseErr == nil && strings.HasSuffix(u.Hostname(), ".pooler.supabase.com") {
+		q := u.Query()
+		q.Set("sslmode", "verify-full")
+		q.Set("sslinline", "true")
+		q.Set("sslrootcert", supabaseCA)
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	}
+	db, err = sql.Open("postgres", dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
