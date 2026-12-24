@@ -50,6 +50,11 @@ func TestCampaignFlow(t *testing.T) {
 	if _, err = db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
+	for range 2 {
+		if _, err = db.Exec(migrations); err != nil {
+			t.Fatal(err)
+		}
+	}
 	invoke := func(h http.HandlerFunc, id, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		r.SetPathValue("id", id)

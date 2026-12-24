@@ -17,7 +17,3 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS quote text NOT NULL DEFAULT '';
 -- Older runs have no reliable spending history. A NULL cap blocks further charges.
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS budget_cents integer CHECK (budget_cents > 0);
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS reserved_cents integer NOT NULL DEFAULT 0 CHECK (reserved_cents >= 0);
-
--- Step-by-step trace of each run. Production needs this applied by hand.
-CREATE TABLE IF NOT EXISTS run_events(id bigserial PRIMARY KEY,run_id int NOT NULL,at timestamptz NOT NULL DEFAULT now(),message text NOT NULL,detail text NOT NULL DEFAULT '');
-CREATE INDEX IF NOT EXISTS run_events_run ON run_events(run_id,id);

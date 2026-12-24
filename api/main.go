@@ -18,6 +18,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed migrations.sql
+var migrations string
+
 //go:embed supabase-ca.crt
 var supabaseCA string
 
@@ -80,6 +83,10 @@ func main() {
 		if _, err = db.Exec(schema); err != nil {
 			log.Fatal(err)
 		}
+	}
+	// Not fatal: the app keeps working if the role cannot change the schema.
+	if _, err = db.Exec(migrations); err != nil {
+		log.Printf("migración pendiente: %v", err)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "worker" {
 		worker()
