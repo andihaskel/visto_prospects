@@ -104,7 +104,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(c.domain, ', '),'') FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1", campaign).Scan(&known); err != nil {
 			return err
 		}
-		sources, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), discovery, &found)
+		sources, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), researchInstructions, discovery, &found)
 		if err != nil {
 			return err
 		}
@@ -170,7 +170,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	}
 	trace(id, "Investigando "+name+" ("+host+")", "")
 	var r Research
-	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
+	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), researchInstructions, research, &r)
 	if err != nil {
 		return err
 	}
@@ -202,8 +202,14 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			fit = true
 		}
 	}
-	// Without a confirmed ideal customer profile a lead cannot rank high.
-	if !fit {
+	social, proven, styled, err := checkSocial(conn, id, name, host, c)
+	if err != nil {
+		return err
+	}
+	// A lead cannot rank high without a confirmed profile, social proof and,
+	// when the campaign asks for one, its brand style.
+	qualified := fit && proven && styled
+	if !qualified {
 		score = min(score, unconfirmedCap)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
@@ -216,6 +222,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	if err != nil {
 		return err
 	}
+	facts = append(facts, social...)
 	facts = append(facts, Fact{"Descubrimiento", "Dominio oficial encontrado durante la búsqueda", source})
 	for i, f := range facts {
 		var eid int
@@ -223,7 +230,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if err != nil {
 			return err
 		}
-		if i == 0 && fit {
+		if i == 0 && qualified {
 			body := fmt.Sprintf("Hola, equipo de %s. %s. Desde Visto nos gustaría conversar sobre esta propuesta: %s. ¿Podemos coordinar una reunión breve?", name, f.Fact, c.Value)
 			_, err = tx.Exec("INSERT INTO outreach(lead_id,evidence_id,body) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO NOTHING", lead, eid, body)
 			if err != nil {

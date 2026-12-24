@@ -37,6 +37,10 @@ type Config struct {
 	Signals  string      `json:"signals"`
 	Value    string      `json:"value"`
 	Criteria []Criterion `json:"criteria"`
+	// Optional. Zero values fall back to the defaults in social.go.
+	Style        string `json:"style,omitempty"`
+	MinFollowers int    `json:"minFollowers,omitempty"`
+	MinReviews   int    `json:"minReviews,omitempty"`
 }
 
 func env(k, v string) string {
@@ -150,6 +154,10 @@ func create(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "Completá todos los campos")
 			return
 		}
+	}
+	if c.MinFollowers < 0 || c.MinReviews < 0 {
+		fail(w, 400, "Los mínimos no pueden ser negativos")
+		return
 	}
 	if total != 100 {
 		fail(w, 400, "Los pesos deben sumar 100")

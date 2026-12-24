@@ -62,7 +62,7 @@ func TestCampaignFlow(t *testing.T) {
 		h(w, r)
 		return w
 	}
-	cfg := Config{"Prueba", "México", "Tiendas", "Afiliación", "Campañas por resultados", []Criterion{{"Afiliación", 100}}}
+	cfg := Config{"Prueba", "México", "Tiendas", "Afiliación", "Campañas por resultados", []Criterion{{"Afiliación", 100}}, "", 0, 0}
 	raw, _ := json.Marshal(cfg)
 	created := invoke(create, "", string(raw))
 	if created.Code != 200 {
@@ -100,8 +100,11 @@ func TestCampaignFlow(t *testing.T) {
 		if calls > 1 {
 			payload = Research{[]Fact{{"ICP", "Perfil confirmado", site}, {"Afiliación", "Programa público", site}, {"Afiliación", "Otro hallazgo", site}, {"ICP", "Hecho sin fuente", "https://other.example"}}, []Contact{{"Persona Prueba", "Directora", "persona@fixture.example", site, "Persona Prueba Directora persona@fixture.example"}, {"Inválido", "CEO", "", site, "Sin cita"}}}
 		}
+		if calls == 3 {
+			payload = Social{Signals: []Signal{{"press", 0, "Nota en un medio", "https://prensa.example/nota"}, {"followers", 90000, "Sin fuente", "https://other.example"}}}
+		}
 		b, _ := json.Marshal(payload)
-		answer, _ := json.Marshal(object{"status": "completed", "output": []object{{"type": "web_search_call", "status": "completed", "action": object{"sources": []object{{"url": site}}}}, {"content": []object{{"type": "output_text", "text": string(b)}}}}})
+		answer, _ := json.Marshal(object{"status": "completed", "output": []object{{"type": "web_search_call", "status": "completed", "action": object{"sources": []object{{"url": site}, {"url": "https://prensa.example/nota"}}}}, {"content": []object{{"type": "output_text", "text": string(b)}}}}})
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(answer)))}, nil
 	})
 	for i := 0; i < 3; i++ {
@@ -110,11 +113,11 @@ func TestCampaignFlow(t *testing.T) {
 			t.Fatalf("etapa %d: %v %v", i, worked, err)
 		}
 	}
-	if calls != 2 {
+	if calls != 3 {
 		t.Fatal(calls)
 	}
 	var ok bool
-	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=1 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=4 AND (SELECT score FROM leads)=100 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
+	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=1 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=5 AND (SELECT score FROM leads)=100 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("resultados incorrectos", err)
 	}
@@ -161,7 +164,7 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal("no se omitió la empresa", status, note, err)
 	}
 	http.DefaultTransport = good
-	calls = 2
+	calls = 3
 
 	// A timeout may already have incurred charges. On retry the worker must
 	// consult the persisted balance before contacting the provider again.
@@ -183,7 +186,7 @@ func TestCampaignFlow(t *testing.T) {
 	}
 	var stopped bool
 	err = db.QueryRow("SELECT status='budget_exhausted' AND reserved_cents=6 AND budget_cents=6 FROM runs WHERE id=$1", runID).Scan(&stopped)
-	if err != nil || !stopped || calls != 3 {
+	if err != nil || !stopped || calls != 4 {
 		t.Fatal("se envió una solicitud sin presupuesto", err, calls)
 	}
 }

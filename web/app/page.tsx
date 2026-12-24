@@ -25,6 +25,7 @@ type Config = {
   icp: string;
   signals: string;
   value: string;
+  style?: string;
   criteria: { name: string; weight: number }[];
 };
 type Lead = {
@@ -260,6 +261,9 @@ export default function Page() {
       signals: v("signals"),
       value: v("value"),
       criteria,
+      style: v("style"),
+      minFollowers: Number(v("minFollowers")) || 0,
+      minReviews: Number(v("minReviews")) || 0,
     });
     if (id) {
       select(id);
@@ -630,6 +634,18 @@ export default function Page() {
                     )}
                   </label>
                 ))}
+                <label>
+                  Estilo de marca (opcional)
+                  <textarea name="style" />
+                </label>
+                <label>
+                  Mínimo de seguidores en Instagram o TikTok
+                  <input name="minFollowers" type="number" min="0" defaultValue="10000" />
+                </label>
+                <label>
+                  Mínimo de reseñas externas
+                  <input name="minReviews" type="number" min="0" defaultValue="50" />
+                </label>
                 <button disabled={busy} className="primary">
                   Crear campaña
                 </button>
@@ -644,6 +660,7 @@ export default function Page() {
                   ["Cliente ideal", c.icp],
                   ["Señales comerciales", c.signals],
                   ["Propuesta de valor", c.value],
+                  ["Estilo de marca", c.style || "Sin requisito"],
                 ].map(([k, v]) => (
                   <p key={k}>
                     <strong>{k}</strong>
