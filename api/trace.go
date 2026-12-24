@@ -13,7 +13,7 @@ func trace(run int, message, detail string) {
 	if len(detail) > 20000 {
 		detail = detail[:20000] + "…"
 	}
-	if _, err := db.Exec("INSERT INTO run_events(run_id,message,detail) VALUES($1,$2,$3)", run, message, strings.ToValidUTF8(detail, "")); err != nil {
+	if _, err := db.Exec("INSERT INTO run_events(run_id,message,detail) VALUES($1,$2,$3)", run, message, strings.ReplaceAll(strings.ToValidUTF8(detail, ""), "\x00", "")); err != nil {
 		log.Printf("run %d: no se pudo guardar el paso: %v", run, err)
 	}
 }

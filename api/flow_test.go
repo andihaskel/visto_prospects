@@ -130,6 +130,39 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 
+	// One company that always fails is skipped and the run still completes.
+	skip := invoke(run, cid, "{}")
+	if skip.Code != 200 {
+		t.Fatal(skip.Body.String())
+	}
+	skipID := strings.TrimSpace(skip.Body.String())
+	if _, err = db.Exec("UPDATE runs SET discovered=true WHERE id=$1", skipID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO companies(name,domain) VALUES('Rota','rota.example'); INSERT INTO tasks(run_id,company_id,source_url) SELECT "+skipID+",id,'https://rota.example' FROM companies WHERE domain='rota.example'"); err != nil {
+		t.Fatal(err)
+	}
+	good := http.DefaultTransport
+	http.DefaultTransport = transportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("roto"))}, nil
+	})
+	for i := 0; i < 3; i++ {
+		tick()
+		if _, err = db.Exec("UPDATE runs SET available_at=now() WHERE id=$1", skipID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = tick(); err != nil {
+		t.Fatal(err)
+	}
+	var status, note string
+	if err = db.QueryRow("SELECT status,error FROM runs WHERE id=$1", skipID).Scan(&status, &note); err != nil || status != "completed" || !strings.Contains(note, "Rota") {
+		t.Fatal("no se omitió la empresa", status, note, err)
+	}
+	http.DefaultTransport = good
+	calls = 2
+
 	// A timeout may already have incurred charges. On retry the worker must
 	// consult the persisted balance before contacting the provider again.
 	t.Setenv("OPENAI_RUN_BUDGET_CENTS", "6")

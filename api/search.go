@@ -76,6 +76,34 @@ func consultedDomain(host string, sources map[string]bool) bool {
 	}
 	return false
 }
+var errProvider = errors.New("Responses API devolvió")
+
+// The model sometimes emits a NUL escape where an accented letter belongs, and
+// PostgreSQL rejects NUL. It becomes U+FFFD so the answer can still be saved.
+func cleanOutput(raw string) string { return strings.ReplaceAll(raw, `\u0000`, `\ufffd`) }
+
+// matchCriterion returns the campaign criterion that got refers to, letting
+// U+FFFD stand for one lost non-ASCII letter.
+func matchCriterion(got string, weights map[string]int) string {
+	if _, ok := weights[got]; ok {
+		return got
+	}
+	g := []rune(got)
+next:
+	for name := range weights {
+		n := []rune(name)
+		if len(n) != len(g) {
+			continue
+		}
+		for i := range n {
+			if g[i] != n[i] && (g[i] != '\ufffd' || n[i] < 128) {
+				continue next
+			}
+		}
+		return name
+	}
+	return got
+}
 func search(conn *sql.Conn, id int, prompt string, schema object, result any) (map[string]bool, error) {
 	model := env("OPENAI_MODEL", "gpt-4o-mini-2024-07-18")
 	cents, err := reserveCents(model)
@@ -105,7 +133,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	if res.StatusCode != 200 {
 		var failure struct{ Error struct{ Code, Type string } }
 		_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&failure)
-		return nil, fmt.Errorf("Responses API devolvió HTTP %d %s %s", res.StatusCode, failure.Error.Type, failure.Error.Code)
+		return nil, fmt.Errorf("%w HTTP %d %s %s", errProvider, res.StatusCode, failure.Error.Type, failure.Error.Code)
 	}
 	var response struct {
 		Status string
@@ -157,7 +185,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	if !searched || response.Status != "completed" {
 		return nil, errors.New("La búsqueda web no se completó")
 	}
-	return sources, json.Unmarshal([]byte(data.String()), result)
+	return sources, json.Unmarshal([]byte(cleanOutput(data.String())), result)
 }
 func validContact(c Contact, host string, sources map[string]bool) bool {
 	if !sources[canonical(c.URL)] || domain(c.URL) != host || c.Name == "" || c.Role == "" || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Name)) || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Role)) {

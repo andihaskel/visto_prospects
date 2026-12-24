@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const unconfirmedCap = 50
+
 func worker() {
 	for {
 		worked, err := tick()
@@ -59,6 +61,17 @@ func tick() (bool, error) {
 			state = "budget_exhausted"
 		}
 		trace(id, "Error en este paso (intento "+strconv.Itoa(attempts+1)+")", err.Error())
+		// One company that keeps failing must not stop the others. Provider and
+		// budget errors would hit every company, so those still end the run.
+		if state == "failed" && !errors.Is(err, errProvider) {
+			skipped, skipErr := skipCompany(conn, id)
+			if skipErr != nil {
+				return false, skipErr
+			}
+			if skipped {
+				return true, err
+			}
+		}
 		_, updateErr := conn.ExecContext(ctx, "UPDATE runs SET status=$2,error=$3,attempts=attempts+1,available_at=now()+interval '20 seconds' WHERE id=$1", id, state, err.Error())
 		if updateErr != nil {
 			return false, updateErr
@@ -66,6 +79,22 @@ func tick() (bool, error) {
 		return true, err
 	}
 	return true, nil
+}
+// skipCompany gives up on the company being researched, if there is one.
+func skipCompany(conn *sql.Conn, id int) (bool, error) {
+	var name string
+	err := conn.QueryRowContext(context.Background(), `UPDATE tasks t SET done=true FROM companies c, runs r
+ WHERE c.id=t.company_id AND r.id=t.run_id AND r.discovered AND t.run_id=$1
+ AND t.company_id=(SELECT min(company_id) FROM tasks WHERE run_id=$1 AND NOT done) RETURNING c.name`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	trace(id, "Se omite "+name+" después de 3 intentos fallidos", "")
+	_, err = conn.ExecContext(context.Background(), "UPDATE runs SET attempts=0,available_at=now() WHERE id=$1", id)
+	return true, err
 }
 func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	ctx := context.Background()
@@ -130,7 +159,9 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	var name, host, source string
 	err := conn.QueryRowContext(ctx, "SELECT c.id,c.name,c.domain,t.source_url FROM tasks t JOIN companies c ON c.id=t.company_id WHERE run_id=$1 AND NOT done ORDER BY c.id LIMIT 1", id).Scan(&company, &name, &host, &source)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = conn.ExecContext(ctx, "UPDATE runs SET status='completed',error='' WHERE id=$1", id)
+		// A task without a lead from this run is one that was skipped.
+		_, err = conn.ExecContext(ctx, `UPDATE runs SET status='completed',error=coalesce((SELECT 'No se pudieron investigar: '||string_agg(c.name, ', ')
+ FROM tasks t JOIN companies c ON c.id=t.company_id WHERE t.run_id=$1 AND NOT EXISTS(SELECT 1 FROM leads l WHERE l.company_id=c.id AND l.run_id=$1)),'') WHERE id=$1`, id)
 		trace(id, "Ejecución completada", "")
 		return err
 	}
@@ -139,7 +170,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	}
 	trace(id, "Investigando "+name+" ("+host+")", "")
 	var r Research
-	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
+	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), research, &r)
 	if err != nil {
 		return err
 	}
@@ -156,6 +187,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	fit := false
 	seen := map[string]bool{}
 	for _, f := range r.Evidence {
+		f.Criterion = matchCriterion(f.Criterion, weights)
 		weight, ok := weights[f.Criterion]
 		if !sources[canonical(f.URL)] || domain(f.URL) != host || f.Fact == "" || (!ok && f.Criterion != "ICP") {
 			trace(id, "Hallazgo descartado de "+name+": "+f.Criterion+" (fuente no consultada, de otro dominio, vacío o criterio desconocido)", f.Fact+"\n"+f.URL)
@@ -169,6 +201,10 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if f.Criterion == "ICP" {
 			fit = true
 		}
+	}
+	// Without a confirmed ideal customer profile a lead cannot rank high.
+	if !fit {
+		score = min(score, unconfirmedCap)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
