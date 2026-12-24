@@ -49,6 +49,33 @@ func domain(raw string) string {
 	}
 	return h
 }
+// canonical ignores differences that do not change which page was consulted.
+func canonical(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	for k := range q {
+		if strings.HasPrefix(k, "utm_") {
+			q.Del(k)
+		}
+	}
+	u.RawQuery = q.Encode()
+	u.Fragment = ""
+	u.Host = strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	u.RawPath = ""
+	return u.String()
+}
+func consultedDomain(host string, sources map[string]bool) bool {
+	for s := range sources {
+		if domain(s) == host {
+			return true
+		}
+	}
+	return false
+}
 func search(conn *sql.Conn, id int, prompt string, schema object, result any) (map[string]bool, error) {
 	model := env("OPENAI_MODEL", "gpt-4o-mini-2024-07-18")
 	cents, err := reserveCents(model)
@@ -75,7 +102,9 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("Responses API devolvió HTTP %d", res.StatusCode)
+		var failure struct{ Error struct{ Code, Type string } }
+		_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&failure)
+		return nil, fmt.Errorf("Responses API devolvió HTTP %d %s %s", res.StatusCode, failure.Error.Type, failure.Error.Code)
 	}
 	var response struct {
 		Status string
@@ -98,14 +127,14 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 		if item.Type == "web_search_call" && item.Status == "completed" {
 			searched = true
 			for _, s := range item.Action.Sources {
-				sources[s.URL] = true
+				sources[canonical(s.URL)] = true
 			}
 		}
 		for _, c := range item.Content {
 			if c.Type == "output_text" {
 				data.WriteString(c.Text)
 				for _, a := range c.Annotations {
-					sources[a.URL] = true
+					sources[canonical(a.URL)] = true
 				}
 			}
 		}
@@ -116,7 +145,7 @@ func search(conn *sql.Conn, id int, prompt string, schema object, result any) (m
 	return sources, json.Unmarshal([]byte(data.String()), result)
 }
 func validContact(c Contact, host string, sources map[string]bool) bool {
-	if !sources[c.URL] || domain(c.URL) != host || c.Name == "" || c.Role == "" || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Name)) || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Role)) {
+	if !sources[canonical(c.URL)] || domain(c.URL) != host || c.Name == "" || c.Role == "" || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Name)) || !strings.Contains(strings.ToLower(c.Quote), strings.ToLower(c.Role)) {
 		return false
 	}
 	if c.Email == "" {

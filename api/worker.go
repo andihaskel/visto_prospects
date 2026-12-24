@@ -82,12 +82,16 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			return err
 		}
 		defer tx.Rollback()
+		accepted := 0
 		for i, c := range found.Companies {
 			if i >= 5 {
 				break
 			}
 			host := domain(c.URL)
-			if !sources[c.URL] || host == "" || c.Name == "" {
+			// The home page is often not the exact page consulted. Research
+			// still requires evidence from consulted pages of this domain.
+			if host == "" || c.Name == "" || !consultedDomain(host, sources) {
+				log.Printf("run %d: candidato descartado: %q %q", id, c.Name, c.URL)
 				continue
 			}
 			var company int
@@ -98,8 +102,13 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			if _, err = tx.Exec("INSERT INTO tasks(run_id,company_id,source_url) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id, company, c.URL); err != nil {
 				return err
 			}
+			accepted++
 		}
-		if _, err = tx.Exec("UPDATE runs SET discovered=true,attempts=0,error='' WHERE id=$1", id); err != nil {
+		note := ""
+		if accepted == 0 {
+			note = fmt.Sprintf("Sin empresas: la búsqueda propuso %d y ninguna tenía una fuente consultada de su dominio", len(found.Companies))
+		}
+		if _, err = tx.Exec("UPDATE runs SET discovered=true,attempts=0,error=$2::text,status=CASE WHEN $2::text='' THEN status ELSE 'completed' END WHERE id=$1", id, note); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -133,7 +142,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	seen := map[string]bool{}
 	for _, f := range r.Evidence {
 		weight, ok := weights[f.Criterion]
-		if !sources[f.URL] || domain(f.URL) != host || f.Fact == "" || (!ok && f.Criterion != "ICP") {
+		if !sources[canonical(f.URL)] || domain(f.URL) != host || f.Fact == "" || (!ok && f.Criterion != "ICP") {
 			continue
 		}
 		facts = append(facts, f)
