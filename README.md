@@ -30,7 +30,7 @@ Next.js y TypeScript sirven un panel en español. El navegador llama a la API po
 
 En Companies se pueden agregar hasta cinco empresas a mano (nombre y sitio). Aparecen de inmediato y se investigan como las demás.
 
-Cada criterio queda en Sí, No o Sin datos: solo Sí suma al encaje, y el porcentaje de evidencia indica cuánto del peso tiene respuesta. Las empresas y campañas se pueden eliminar; una empresa eliminada no vuelve a proponerse en esa campaña.
+Cada criterio queda en Sí, No o Sin datos: solo Sí suma al encaje, y el porcentaje de evidencia indica cuánto del peso tiene respuesta. El ICP se confirma con evidencia directa o deduciéndolo de los hallazgos verificados en el sitio de la marca; el detalle muestra en qué se basó. Las empresas y campañas se pueden eliminar; una empresa eliminada no vuelve a proponerse en esa campaña.
 
 ## Arranque local
 

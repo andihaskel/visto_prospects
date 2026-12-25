@@ -263,9 +263,18 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			fit = true
 		}
 	}
-	social, proven, styled, err := checkSocial(conn, id, name, host, c)
+	social, judgement, proven, styled, err := checkSocial(conn, id, name, host, c, facts)
 	if err != nil {
 		return err
+	}
+	if !fit {
+		if f, ok := deducedICP(judgement, facts); ok {
+			f.Status = "yes"
+			facts, fit = append(facts, f), true
+			trace(id, name+": ICP deducido de los hallazgos verificados", judgement.Reason)
+		} else {
+			trace(id, name+": ICP sin confirmar ("+judgement.Verdict+")", judgement.Reason)
+		}
 	}
 	// A lead cannot rank high without a confirmed profile, social proof and,
 	// when the campaign asks for one, its brand style.

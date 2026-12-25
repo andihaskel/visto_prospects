@@ -106,6 +106,10 @@ func TestCampaignFlow(t *testing.T) {
 		if calls == 5 {
 			payload = object{"url": "https://correct.example/"}
 		}
+		// The second brand has nothing verified, so a favorable judgement is not enough.
+		if calls == 7 {
+			payload = Social{ICP: Judgement{"si", "Parece encajar"}}
+		}
 		b, _ := json.Marshal(payload)
 		answer, _ := json.Marshal(object{"status": "completed", "output": []object{{"type": "web_search_call", "status": "completed", "action": object{"sources": []object{{"url": site}, {"url": "https://prensa.example/nota"}, {"url": map[bool]string{true: "https://correct.example/", false: site}[calls >= 5]}}}}, {"content": []object{{"type": "output_text", "text": string(b)}}}}})
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(answer)))}, nil
@@ -120,7 +124,7 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal(calls)
 	}
 	var ok bool
-	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=3 AND (SELECT count(*) FROM leads)=2 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=6 AND (SELECT max(score) FROM leads)=100 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
+	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=3 AND (SELECT count(*) FROM leads)=2 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=6 AND (SELECT max(score) FROM leads)=100 AND (SELECT count(*) FROM leads WHERE fit)=1 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("resultados incorrectos", err)
 	}
