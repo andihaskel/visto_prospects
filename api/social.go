@@ -52,13 +52,13 @@ func checkSocial(conn *sql.Conn, id int, name, host string, c Config) (facts []F
 		if enough {
 			proven, label = true, "Validación social"
 		}
-		facts = append(facts, Fact{label, s.Fact, s.URL})
+		facts = append(facts, Fact{Criterion: label, Fact: s.Fact, URL: s.URL})
 	}
 	styled = strings.TrimSpace(c.Style) == ""
 	if !styled {
 		if r.Style.Verdict == "si" && sources[canonical(r.Style.URL)] {
 			styled = true
-			facts = append(facts, Fact{"Estilo de marca", r.Style.Reason, r.Style.URL})
+			facts = append(facts, Fact{Criterion: "Estilo de marca", Fact: r.Style.Reason, URL: r.Style.URL})
 		} else {
 			trace(id, name+": estilo de marca sin confirmar ("+r.Style.Verdict+")", r.Style.Reason)
 		}

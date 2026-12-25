@@ -54,6 +54,9 @@ func add(w http.ResponseWriter, r *http.Request) {
 		var company, lead int
 		err = tx.QueryRow("INSERT INTO companies(name,domain) VALUES($1,$2) ON CONFLICT(domain) DO UPDATE SET domain=excluded.domain RETURNING id", strings.TrimSpace(c.Name), domain(c.URL)).Scan(&company)
 		if err == nil {
+			_, err = tx.Exec("DELETE FROM removed WHERE campaign_id=$1 AND domain=$2", campaign, domain(c.URL))
+		}
+		if err == nil {
 			_, err = tx.Exec("INSERT INTO tasks(run_id,company_id,source_url) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", run, company, c.URL)
 		}
 		if err == nil {

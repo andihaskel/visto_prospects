@@ -9,13 +9,18 @@ import (
 
 var errBudget = errors.New("El saldo de la ejecución no cubre otra consulta a OpenAI")
 
-const maxOutputTokens = 2048
+const defaultModel = "gpt-6-luna"
+
+// Reasoning models spend part of this on reasoning before the answer.
+const maxOutputTokens = 6000
 
 // One web tool call can require a model pass before and after the search.
 // Reserve two full context windows plus search and output, rounded up to cents.
 // Standard USD pricing. Keep unknown models disabled until priced explicitly.
 func reserveCents(model string) (int, error) {
 	switch model {
+	case "gpt-6-luna":
+		return 6, nil
 	case "gpt-4o-mini", "gpt-4o-mini-2024-07-18":
 		return 6, nil
 	case "gpt-4.1", "gpt-4.1-2025-04-14":

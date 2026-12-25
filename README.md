@@ -30,6 +30,8 @@ Next.js y TypeScript sirven un panel en español. El navegador llama a la API po
 
 En Companies se pueden agregar hasta cinco empresas a mano (nombre y sitio). Aparecen de inmediato y se investigan como las demás.
 
+Cada criterio queda en Sí, No o Sin datos: solo Sí suma al encaje, y el porcentaje de evidencia indica cuánto del peso tiene respuesta. Las empresas y campañas se pueden eliminar; una empresa eliminada no vuelve a proponerse en esa campaña.
+
 ## Arranque local
 
 Requiere Go 1.24+, Node.js 22.12+ con npm y PostgreSQL. Para usar el PostgreSQL del compose, desde este directorio ejecutar:
@@ -40,7 +42,7 @@ docker compose up -d db
 export DATABASE_URL="postgres://visto:${POSTGRES_PASSWORD}@127.0.0.1:5432/visto?sslmode=disable"
 ```
 
-Si ya existe una base, configurar DATABASE_URL para esa instancia. Las tablas y la campaña inicial se crean al iniciar la API. Proporcionar OPENAI_API_KEY mediante el gestor de secretos del entorno. OPENAI_MODEL es opcional y por defecto vale gpt-4o-mini-2024-07-18. La cuenta necesita acceso a Responses API con web_search y salidas estructuradas.
+Si ya existe una base, configurar DATABASE_URL para esa instancia. Las tablas y la campaña inicial se crean al iniciar la API. Proporcionar OPENAI_API_KEY mediante el gestor de secretos del entorno. OPENAI_MODEL es opcional y por defecto vale gpt-6-luna. La cuenta necesita acceso a Responses API con web_search y salidas estructuradas.
 
 ```sh
 cd api
@@ -75,7 +77,7 @@ Para verificar el proveedor real, seleccionar Visto México, ejecutar la búsque
 
 Cada ejecución nueva toma su límite de OPENAI_RUN_BUDGET_CENTS (centavos de USD, 130 por defecto). Antes de cada solicitud, incluidos los reintentos, el worker reserva saldo en PostgreSQL mediante una actualización atómica. La reserva se conserva incluso ante un reinicio o una respuesta incierta. Agent Runs muestra el saldo reservado y el tope. El importe facturado puede ser menor.
 
-Se limita cada solicitud a una llamada web, 2048 tokens de salida y tarifa estándar. Con gpt-4o-mini se reservan USD 0,06 por solicitud, considerando dos ventanas de 128k tokens a USD 0,15 por millón, el bloque web de 8000 tokens, la llamada web y la salida. Con gpt-4.1 se reservan USD 4,30 por solicitud para su ventana mayor. Los modelos sin tarifa registrada quedan bloqueados. Se deben revisar estas reservas si cambia la tarifa de OpenAI. Los runs anteriores a esta migración carecen de historial de gasto y se detienen antes de otra llamada facturable.
+Se limita cada solicitud a una llamada web, 6000 tokens de salida y tarifa estándar. Con gpt-6-luna se reservan USD 0,06 por solicitud. Con gpt-4o-mini se reservan USD 0,06 por solicitud, considerando dos ventanas de 128k tokens a USD 0,15 por millón, el bloque web de 8000 tokens, la llamada web y la salida. Con gpt-4.1 se reservan USD 4,30 por solicitud para su ventana mayor. Los modelos sin tarifa registrada quedan bloqueados. Se deben revisar estas reservas si cambia la tarifa de OpenAI. Los runs anteriores a esta migración carecen de historial de gasto y se detienen antes de otra llamada facturable.
 
 Para Supabase, el backend utiliza DATABASE_URL desde el servidor. Elegir conexión directa o session pooler (5432) con TLS. El worker usa locks de sesión, por lo que requiere una conexión que conserve la sesión de PostgreSQL.
 

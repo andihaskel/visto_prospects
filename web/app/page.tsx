@@ -35,7 +35,13 @@ type Lead = {
   score: number;
   fit: boolean;
   campaign_id: number;
-  evidence: { id: number; criterion: string; url: string; fact: string }[];
+  evidence: {
+    id: number;
+    criterion: string;
+    url: string;
+    fact: string;
+    status: string;
+  }[];
 };
 type Person = {
   id: number;
@@ -271,6 +277,15 @@ export default function Page() {
       setTab("Campaigns");
     }
   }
+  const state = (l: Lead, criterion: string) => {
+    const found = l.evidence.filter((f) => f.criterion === criterion);
+    if (found.some((f) => f.status === "yes")) return "Sí";
+    return found.length ? "No" : "Sin datos";
+  };
+  const coverage = (l: Lead) =>
+    (c?.criteria || [])
+      .filter((k) => state(l, k.name) !== "Sin datos")
+      .reduce((total, k) => total + k.weight, 0);
   const go = (s: string) => {
     setTab(s);
     filter("");
@@ -282,7 +297,7 @@ export default function Page() {
       <div className="tr th">
         <span>Empresa</span>
         <span>Dominio</span>
-        <span>Score</span>
+        <span>Encaje</span>
         <span>Ajuste ICP</span>
       </div>
       {leads
@@ -291,7 +306,12 @@ export default function Page() {
           <button className="tr" key={l.id} onClick={() => inspect(l)}>
             <strong>{l.name}</strong>
             <span>{l.domain}</span>
-            <b>{l.score}/100</b>
+            <b>
+              {l.score}/100
+              <small style={{ display: "block", fontWeight: 400 }}>
+                evidencia {coverage(l)}%
+              </small>
+            </b>
             <span>{l.fit ? "Confirmado" : "Sin confirmar"}</span>
           </button>
         ))}
@@ -395,6 +415,23 @@ export default function Page() {
                 </select>
                 <ChevronDown size={14} />
               </div>
+              {tab === "Campaigns" && (
+                <button
+                  className="link"
+                  disabled={busy || active}
+                  onClick={async () => {
+                    if (
+                      window.confirm(
+                        `¿Eliminar la campaña "${c.name}" con sus empresas, mensajes y ejecuciones? No se puede deshacer.`,
+                      ) &&
+                      (await post("campaigns/" + campaign.id + "/delete", {}))
+                    )
+                      select(0);
+                  }}
+                >
+                  Eliminar campaña
+                </button>
+              )}
               {tab === "Campaigns" && (
                 <>
                   <section className="hero">
@@ -728,13 +765,24 @@ export default function Page() {
               <>
                 <h2>{lead.name}</h2>
                 <p>
-                  {lead.domain} · {lead.score}/100 ·{" "}
+                  {lead.domain} · encaje {lead.score}/100 · evidencia{" "}
+                  {coverage(lead)}% ·{" "}
                   {lead.fit ? "ICP confirmado" : "ICP sin confirmar"}
                 </p>
+                <h3>Criterios</h3>
+                {c?.criteria.map((k) => (
+                  <div className="row" key={k.name}>
+                    {k.name}
+                    <b>{state(lead, k.name)}</b>
+                  </div>
+                ))}
                 <h3>Evidencia recopilada</h3>
                 {lead.evidence.map((f) => (
                   <p key={f.id}>
-                    <strong>{f.criterion}</strong>
+                    <strong>
+                      {f.criterion}
+                      {f.status === "no" && " · No"}
+                    </strong>
                     <br />
                     {f.fact}
                     <br />
@@ -743,6 +791,21 @@ export default function Page() {
                     </a>
                   </p>
                 ))}
+                <button
+                  className="link"
+                  disabled={busy || active}
+                  onClick={async () => {
+                    if (
+                      window.confirm(
+                        `¿Eliminar ${lead.name} de esta campaña, con su evidencia y mensajes? No se puede deshacer.`,
+                      ) &&
+                      (await post("leads/" + lead.id + "/delete", {}))
+                    )
+                      inspect(null);
+                  }}
+                >
+                  Eliminar empresa
+                </button>
               </>
             )}
             {draft && (

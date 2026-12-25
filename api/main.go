@@ -105,6 +105,8 @@ func main() {
 	http.HandleFunc("POST /api/campaigns/{id}/runs", run)
 	http.HandleFunc("POST /api/campaigns/{id}/companies", add)
 	http.HandleFunc("POST /api/outreach/{id}", review)
+	http.HandleFunc("POST /api/leads/{id}/delete", deleteLead)
+	http.HandleFunc("POST /api/campaigns/{id}/delete", deleteCampaign)
 	addr := env("LISTEN_ADDR", "127.0.0.1:8090")
 	if port := os.Getenv("PORT"); port != "" {
 		addr = ":" + port
@@ -184,7 +186,7 @@ func run(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, err.Error())
 		return
 	}
-	price, err := reserveCents(env("OPENAI_MODEL", "gpt-4o-mini-2024-07-18"))
+	price, err := reserveCents(env("OPENAI_MODEL", defaultModel))
 	if err != nil {
 		fail(w, 503, err.Error())
 		return

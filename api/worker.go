@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -110,7 +111,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	if !discovered {
 		var found struct{ Companies []Candidate }
 		var known string
-		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(c.domain, ', '),'') FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1", campaign).Scan(&known); err != nil {
+		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(domain, ', '),'') FROM (SELECT c.domain FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1 UNION SELECT domain FROM removed WHERE campaign_id=$1) known", campaign).Scan(&known); err != nil {
 			return err
 		}
 		_, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), researchInstructions, discovery, &found)
@@ -136,6 +137,14 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 					reason = "sin nombre"
 				}
 				trace(id, "Marca descartada: "+c.Name+" — "+reason, c.URL)
+				continue
+			}
+			var removed bool
+			if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM removed WHERE campaign_id=$1 AND domain=$2)", campaign, host).Scan(&removed); err != nil {
+				return err
+			}
+			if removed {
+				trace(id, "Marca descartada: "+c.Name+" — la eliminaste de esta campaña", c.URL)
 				continue
 			}
 			var company int
@@ -183,7 +192,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	var r Research
 	investigate := func() (map[string]bool, error) {
 		r = Research{}
-		return search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), researchInstructions, research, &r)
+		return search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Por cada criterio usá status yes solo si la fuente lo demuestra de forma directa y explícita, y status no solo si la fuente demuestra lo contrario. Si no encontraste nada o dudás, omití el criterio: no encontrar algo no es status no. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), researchInstructions, research, &r)
 	}
 	sources, err := investigate()
 	if err != nil {
@@ -227,6 +236,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	score := 0
 	fit := false
 	seen := map[string]bool{}
+	negatives := []Fact{}
 	for _, f := range r.Evidence {
 		f.Criterion = matchCriterion(f.Criterion, weights)
 		weight, ok := weights[f.Criterion]
@@ -234,6 +244,16 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 			trace(id, "Hallazgo descartado de "+name+": "+f.Criterion+" (fuente no consultada, de otro dominio, vacío o criterio desconocido)", f.Fact+"\n"+f.URL)
 			continue
 		}
+		// "No se encontró…" is missing information, whatever status it came with.
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.Fact)), "no se ") {
+			trace(id, name+": sin datos sobre "+f.Criterion, f.Fact)
+			continue
+		}
+		if f.Status == "no" {
+			negatives = append(negatives, f)
+			continue
+		}
+		f.Status = "yes"
 		facts = append(facts, f)
 		if !seen[f.Criterion] {
 			score += weight
@@ -264,14 +284,27 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		return err
 	}
 	facts = append(facts, social...)
-	facts = append(facts, Fact{"Descubrimiento", "Dominio oficial encontrado durante la búsqueda", source})
+	facts = append(facts, Fact{Criterion: "Descubrimiento", Fact: "Dominio oficial encontrado durante la búsqueda", URL: source})
+	for _, f := range negatives {
+		if !seen[f.Criterion] && f.Criterion != "ICP" {
+			facts = append(facts, f)
+		}
+	}
+	// A new research replaces the previous findings. Reviewed messages and the
+	// evidence they quote are kept.
+	if _, err = tx.Exec("DELETE FROM outreach WHERE lead_id=$1 AND status='pending'", lead); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM evidence WHERE lead_id=$1 AND id NOT IN (SELECT evidence_id FROM outreach WHERE lead_id=$1)", lead); err != nil {
+		return err
+	}
 	for i, f := range facts {
 		var eid int
-		err = tx.QueryRow(`INSERT INTO evidence(lead_id,criterion,fact,url) VALUES($1,$2,$3,$4) ON CONFLICT(lead_id,criterion,fact,url) DO UPDATE SET url=excluded.url RETURNING id`, lead, f.Criterion, f.Fact, f.URL).Scan(&eid)
+		err = tx.QueryRow(`INSERT INTO evidence(lead_id,criterion,fact,url,status) VALUES($1,$2,$3,$4,coalesce(nullif($5,''),'yes')) ON CONFLICT(lead_id,criterion,fact,url) DO UPDATE SET status=excluded.status RETURNING id`, lead, f.Criterion, f.Fact, f.URL, f.Status).Scan(&eid)
 		if err != nil {
 			return err
 		}
-		if i == 0 && qualified {
+		if i == 0 && qualified && f.Status != "no" {
 			body := fmt.Sprintf("Hola, equipo de %s. %s. Desde Visto nos gustaría conversar sobre esta propuesta: %s. ¿Podemos coordinar una reunión breve?", name, f.Fact, c.Value)
 			_, err = tx.Exec("INSERT INTO outreach(lead_id,evidence_id,body) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO NOTHING", lead, eid, body)
 			if err != nil {

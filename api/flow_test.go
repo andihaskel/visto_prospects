@@ -98,7 +98,7 @@ func TestCampaignFlow(t *testing.T) {
 		}
 		var payload any = object{"companies": []Candidate{{"Marca prueba", site}, {"Duplicado", site}, {"Sin fuente", "https://other.example"}}}
 		if calls > 1 {
-			payload = Research{[]Fact{{"ICP", "Perfil confirmado", site}, {"Afiliación", "Programa público", site}, {"Afiliación", "Otro hallazgo", site}, {"ICP", "Hecho sin fuente", "https://other.example"}}, []Contact{{"Persona Prueba", "Directora", "persona@fixture.example", site, "Persona Prueba Directora persona@fixture.example"}, {"Inválido", "CEO", "", site, "Sin cita"}}}
+			payload = Research{[]Fact{{"ICP", "Perfil confirmado", site, "yes"}, {"Afiliación", "Programa público", site, "yes"}, {"Afiliación", "Otro hallazgo", site, "yes"}, {"ICP", "Hecho sin fuente", "https://other.example", "yes"}, {"Afiliación", "No se encontraron programas", site, "yes"}}, []Contact{{"Persona Prueba", "Directora", "persona@fixture.example", site, "Persona Prueba Directora persona@fixture.example"}, {"Inválido", "CEO", "", site, "Sin cita"}}}
 		}
 		if calls == 3 {
 			payload = Social{Signals: []Signal{{"press", 0, "Nota en un medio", "https://prensa.example/nota"}, {"followers", 90000, "Sin fuente", "https://other.example"}}}
@@ -145,7 +145,7 @@ func TestCampaignFlow(t *testing.T) {
 	if _, err = db.Exec("UPDATE runs SET discovered=true WHERE id=$1", skipID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("INSERT INTO companies(name,domain) VALUES('Rota','rota.example'); INSERT INTO tasks(run_id,company_id,source_url) SELECT "+skipID+",id,'https://rota.example' FROM companies WHERE domain='rota.example'"); err != nil {
+	if _, err = db.Exec("INSERT INTO companies(name,domain) VALUES('Rota','rota.example'); INSERT INTO tasks(run_id,company_id,source_url) SELECT " + skipID + ",id,'https://rota.example' FROM companies WHERE domain='rota.example'"); err != nil {
 		t.Fatal(err)
 	}
 	good := http.DefaultTransport
@@ -182,9 +182,34 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Deleting a company or a campaign removes what hangs from it.
+	var lead string
+	if err = db.QueryRow("SELECT id FROM leads ORDER BY score DESC LIMIT 1").Scan(&lead); err != nil {
+		t.Fatal(err)
+	}
+	if w := invoke(deleteLead, lead, "{}"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if err = db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM leads WHERE id::text=$1) AND (SELECT count(*) FROM removed)=1", lead).Scan(&listed); err != nil || !listed {
+		t.Fatal("la empresa sigue", err)
+	}
+	other := strings.TrimSpace(invoke(create, "", string(raw)).Body.String())
+	if w := invoke(run, other, "{}"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w := invoke(deleteCampaign, other, "{}"); w.Code != 409 {
+		t.Fatal("se eliminó con una ejecución activa", w.Code)
+	}
+	if _, err = db.Exec("UPDATE runs SET status='completed' WHERE campaign_id::text=$1", other); err != nil {
+		t.Fatal(err)
+	}
+	if w := invoke(deleteCampaign, other, "{}"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+
 	// A timeout may already have incurred charges. On retry the worker must
 	// consult the persisted balance before contacting the provider again.
-	t.Setenv("OPENAI_RUN_BUDGET_CENTS", "6")
+	t.Setenv("OPENAI_RUN_BUDGET_CENTS", "6") // one request
 	next := invoke(run, cid, "{}")
 	if next.Code != 200 {
 		t.Fatal(next.Body.String())
