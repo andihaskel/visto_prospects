@@ -16,7 +16,9 @@ const unconfirmedCap = 50
 
 func socialNetwork(host string) bool {
 	switch host {
-	case "instagram.com", "facebook.com", "tiktok.com", "youtube.com":
+	case "instagram.com", "facebook.com", "tiktok.com", "youtube.com",
+		// Store platforms and marketplaces are not a brand's own site.
+		"tiendanube.com", "mitiendanube.com", "shopify.com", "linktr.ee", "amazon.com", "amazon.com.mx", "mercadolibre.com", "mercadolibre.com.mx":
 		return true
 	}
 	return false
@@ -27,6 +29,12 @@ func worker() {
 		worked, err := tick()
 		if err != nil {
 			log.Print(err)
+		}
+		if !worked && err == nil {
+			worked, err = enrich()
+			if err != nil {
+				log.Print(err)
+			}
 		}
 		if !worked || err != nil {
 			time.Sleep(2 * time.Second)
@@ -114,7 +122,18 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(domain, ', '),'') FROM (SELECT c.domain FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1 UNION SELECT domain FROM removed WHERE campaign_id=$1) known", campaign).Scan(&known); err != nil {
 			return err
 		}
-		_, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), researchInstructions, discovery, &found)
+		var cfg Config
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return err
+		}
+		taste, err := feedback(connQuerier{conn}, campaign)
+		if err != nil {
+			return err
+		}
+		if cfg.References != "" {
+			taste = " Marcas de referencia, buscá parecidas en estilo y precio pero no las repitas si ya fueron investigadas: " + cfg.References + "." + taste
+		}
+		_, err = search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Priorizá fuentes curadas: marcas que venden en tiendas departamentales premium, semanas de la moda y bazares de diseño. Dominios ya investigados: "+known+"."+taste+" Campaña: "+string(raw), researchInstructions, discovery, &found)
 		if err != nil {
 			return err
 		}
@@ -301,7 +320,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 	}
 	// A new research replaces the previous findings. Reviewed messages and the
 	// evidence they quote are kept.
-	if _, err = tx.Exec("DELETE FROM outreach WHERE lead_id=$1 AND status='pending'", lead); err != nil {
+	if _, err = tx.Exec("DELETE FROM outreach WHERE lead_id=$1 AND status='pending' AND NOT EXISTS(SELECT 1 FROM leads WHERE id=$1 AND decision='approved')", lead); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM evidence WHERE lead_id=$1 AND id NOT IN (SELECT evidence_id FROM outreach WHERE lead_id=$1)", lead); err != nil {
@@ -315,7 +334,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		}
 		if i == 0 && qualified && f.Status != "no" {
 			body := fmt.Sprintf("Hola, equipo de %s. %s. Desde Visto nos gustaría conversar sobre esta propuesta: %s. ¿Podemos coordinar una reunión breve?", name, f.Fact, c.Value)
-			_, err = tx.Exec("INSERT INTO outreach(lead_id,evidence_id,body) VALUES($1,$2,$3) ON CONFLICT(lead_id) DO NOTHING", lead, eid, body)
+			_, err = tx.Exec("INSERT INTO outreach(lead_id,evidence_id,body) SELECT id,$2,$3 FROM leads WHERE id=$1 AND decision<>'rejected' ON CONFLICT(lead_id) DO NOTHING", lead, eid, body)
 			if err != nil {
 				return err
 			}

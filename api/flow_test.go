@@ -62,7 +62,7 @@ func TestCampaignFlow(t *testing.T) {
 		h(w, r)
 		return w
 	}
-	cfg := Config{"Prueba", "México", "Tiendas", "Afiliación", "Campañas por resultados", []Criterion{{"Afiliación", 100}}, "", 0, 0}
+	cfg := Config{"Prueba", "México", "Tiendas", "Afiliación", "Campañas por resultados", []Criterion{{"Afiliación", 100}}, "", "", 0, 0}
 	raw, _ := json.Marshal(cfg)
 	created := invoke(create, "", string(raw))
 	if created.Code != 200 {
@@ -183,6 +183,36 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal("la empresa no aparece", err)
 	}
 	if _, err = db.Exec("UPDATE runs SET status='completed' WHERE id=$1", strings.TrimSpace(manual.Body.String())); err != nil {
+		t.Fatal(err)
+	}
+
+	// Approving leaves a draft, discarding teaches discovery, and a brand can
+	// be researched again with a corrected site.
+	var first string
+	if err = db.QueryRow("SELECT id FROM leads ORDER BY id LIMIT 1").Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if w := invoke(decide, first, `{"decision":"rejected","reason":"se ve barata"}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	var campaignID int
+	if err = db.QueryRow("SELECT campaign_id FROM leads WHERE id::text=$1", first).Scan(&campaignID); err != nil {
+		t.Fatal(err)
+	}
+	if taste, err := feedback(db, campaignID); err != nil || !strings.Contains(taste, "se ve barata") {
+		t.Fatal("falta el criterio de la persona", taste, err)
+	}
+	if w := invoke(decide, first, `{"decision":"approved"}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	again := invoke(reinvestigate, first, `{"url":"corregido.example"}`)
+	if again.Code != 200 {
+		t.Fatal(again.Body.String())
+	}
+	if w := invoke(state, "", ""); !strings.Contains(w.Body.String(), `"researching":true`) || !strings.Contains(w.Body.String(), "corregido.example") {
+		t.Fatal("no quedó en investigación", w.Body.String())
+	}
+	if _, err = db.Exec("UPDATE runs SET status='completed' WHERE id=$1", strings.TrimSpace(again.Body.String())); err != nil {
 		t.Fatal(err)
 	}
 

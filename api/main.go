@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -39,6 +40,7 @@ type Config struct {
 	Criteria []Criterion `json:"criteria"`
 	// Optional. Zero values fall back to the defaults in social.go.
 	Style        string `json:"style,omitempty"`
+	References   string `json:"references,omitempty"`
 	MinFollowers int    `json:"minFollowers,omitempty"`
 	MinReviews   int    `json:"minReviews,omitempty"`
 }
@@ -105,6 +107,8 @@ func main() {
 	http.HandleFunc("POST /api/campaigns/{id}/runs", run)
 	http.HandleFunc("POST /api/campaigns/{id}/companies", add)
 	http.HandleFunc("POST /api/outreach/{id}", review)
+	http.HandleFunc("POST /api/leads/{id}/decision", decide)
+	http.HandleFunc("POST /api/leads/{id}/research", reinvestigate)
 	http.HandleFunc("POST /api/leads/{id}/delete", deleteLead)
 	http.HandleFunc("POST /api/campaigns/{id}/delete", deleteCampaign)
 	addr := env("LISTEN_ADDR", "127.0.0.1:8090")
@@ -211,7 +215,7 @@ func review(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &p) {
 		return
 	}
-	if (p.Status != "approved" && p.Status != "rejected" && p.Status != "pending") || strings.TrimSpace(p.Body) == "" {
+	if !slices.Contains([]string{"pending", "approved", "rejected", "sent", "replied", "meeting"}, p.Status) || strings.TrimSpace(p.Body) == "" {
 		fail(w, 400, "Revisá el mensaje y su estado")
 		return
 	}
@@ -236,10 +240,11 @@ func review(w http.ResponseWriter, r *http.Request) {
 func state(w http.ResponseWriter, r *http.Request) {
 	queries := map[string]string{
 		"campaigns": "SELECT id,config FROM campaigns ORDER BY id",
-		"companies": `SELECT l.id,l.campaign_id,c.name,c.domain,CASE WHEN l.fit THEN l.score ELSE least(l.score,50) END score,l.fit,l.run_id,coalesce((SELECT json_agg(e ORDER BY e.id) FROM evidence e WHERE e.lead_id=l.id),'[]') evidence FROM leads l JOIN companies c ON c.id=l.company_id ORDER BY score DESC,c.name`,
-		"contacts":  `SELECT t.*,c.name company,l.campaign_id FROM contacts t JOIN companies c ON c.id=t.company_id JOIN leads l ON l.company_id=c.id ORDER BY t.name`,
-		"outreach":  `SELECT o.*,l.campaign_id,c.name company,e.url,e.fact FROM outreach o JOIN leads l ON l.id=o.lead_id JOIN companies c ON c.id=l.company_id JOIN evidence e ON e.id=o.evidence_id ORDER BY o.id DESC`,
-		"runs":      `SELECT r.id,r.campaign_id,r.status,r.error,r.created_at,r.budget_cents,r.reserved_cents,count(t.company_id) total,count(t.company_id) FILTER(WHERE t.done) done FROM runs r LEFT JOIN tasks t ON t.run_id=r.id GROUP BY r.id ORDER BY r.id DESC LIMIT 500`,
+		"companies": `SELECT l.id,l.campaign_id,c.name,c.domain,CASE WHEN l.fit THEN l.score ELSE least(l.score,50) END score,l.fit,l.run_id,l.decision,l.reason,c.photos,c.instagram,c.email,
+ EXISTS(SELECT 1 FROM tasks t JOIN runs r ON r.id=t.run_id WHERE t.company_id=l.company_id AND r.campaign_id=l.campaign_id AND r.status IN ('queued','running') AND NOT t.done) researching,coalesce((SELECT json_agg(e ORDER BY e.id) FROM evidence e WHERE e.lead_id=l.id),'[]') evidence FROM leads l JOIN companies c ON c.id=l.company_id ORDER BY score DESC,c.name`,
+		"contacts": `SELECT t.*,c.name company,l.campaign_id FROM contacts t JOIN companies c ON c.id=t.company_id JOIN leads l ON l.company_id=c.id ORDER BY t.name`,
+		"outreach": `SELECT o.*,l.campaign_id,c.name company,e.url,e.fact FROM outreach o JOIN leads l ON l.id=o.lead_id JOIN companies c ON c.id=l.company_id JOIN evidence e ON e.id=o.evidence_id ORDER BY o.id DESC`,
+		"runs":     `SELECT r.id,r.campaign_id,r.status,r.error,r.created_at,r.budget_cents,r.reserved_cents,count(t.company_id) total,count(t.company_id) FILTER(WHERE t.done) done FROM runs r LEFT JOIN tasks t ON t.run_id=r.id GROUP BY r.id ORDER BY r.id DESC LIMIT 500`,
 	}
 	out := map[string]any{"ready": openAIKey() != ""}
 	for k, q := range queries {

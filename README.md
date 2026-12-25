@@ -32,6 +32,8 @@ En Companies se pueden agregar hasta cinco empresas a mano (nombre y sitio). Apa
 
 Cada criterio queda en Sí, No o Sin datos: solo Sí suma al encaje, y el porcentaje de evidencia indica cuánto del peso tiene respuesta. El ICP se confirma con evidencia directa o deduciéndolo de los hallazgos verificados en el sitio de la marca; el detalle muestra en qué se basó. Las empresas y campañas se pueden eliminar; una empresa eliminada no vuelve a proponerse en esa campaña.
 
+En Marcas cada tarjeta muestra qué falta para contactar y permite aprobar o descartar con un motivo; la búsqueda siguiente usa esas decisiones y las marcas de referencia de la campaña. El worker, cuando está libre, lee la portada de cada marca para guardar hasta tres imágenes, su Instagram y un correo publicado; no usa OpenAI y solo accede a direcciones públicas por HTTPS.
+
 ## Arranque local
 
 Requiere Go 1.24+, Node.js 22.12+ con npm y PostgreSQL. Para usar el PostgreSQL del compose, desde este directorio ejecutar:
