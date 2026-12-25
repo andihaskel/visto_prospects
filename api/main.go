@@ -103,6 +103,7 @@ func main() {
 	http.HandleFunc("GET /api/runs/{id}/events", events)
 	http.HandleFunc("POST /api/campaigns", create)
 	http.HandleFunc("POST /api/campaigns/{id}/runs", run)
+	http.HandleFunc("POST /api/campaigns/{id}/companies", add)
 	http.HandleFunc("POST /api/outreach/{id}", review)
 	addr := env("LISTEN_ADDR", "127.0.0.1:8090")
 	if port := os.Getenv("PORT"); port != "" {

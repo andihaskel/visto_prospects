@@ -13,6 +13,14 @@ import (
 
 const unconfirmedCap = 50
 
+func socialNetwork(host string) bool {
+	switch host {
+	case "instagram.com", "facebook.com", "tiktok.com", "youtube.com":
+		return true
+	}
+	return false
+}
+
 func worker() {
 	for {
 		worked, err := tick()
@@ -80,6 +88,7 @@ func tick() (bool, error) {
 	}
 	return true, nil
 }
+
 // skipCompany gives up on the company being researched, if there is one.
 func skipCompany(conn *sql.Conn, id int) (bool, error) {
 	var name string
@@ -104,7 +113,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		if err := conn.QueryRowContext(ctx, "SELECT coalesce(string_agg(c.domain, ', '),'') FROM companies c JOIN leads l ON l.company_id=c.id WHERE l.campaign_id=$1", campaign).Scan(&known); err != nil {
 			return err
 		}
-		sources, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), researchInstructions, discovery, &found)
+		_, err := search(conn, id, "Buscá hasta cinco marcas nuevas que cumplan esta campaña. Para cada empresa incluí una página consultada de su dominio oficial. Dominios ya investigados: "+known+". Campaña: "+string(raw), researchInstructions, discovery, &found)
 		if err != nil {
 			return err
 		}
@@ -119,13 +128,11 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 				break
 			}
 			host := domain(c.URL)
-			// The home page is often not the exact page consulted. Research
-			// still requires evidence from consulted pages of this domain.
-			if host == "" || c.Name == "" || !consultedDomain(host, sources) {
-				reason := "no se consultó ninguna fuente de su dominio"
-				if host == "" {
-					reason = "dirección inválida o no permitida"
-				} else if c.Name == "" {
+			// The single discovery search rarely opens every brand's own site, so
+			// the site is verified when the company is researched.
+			if host == "" || c.Name == "" || socialNetwork(host) {
+				reason := "dirección inválida o de una red social"
+				if c.Name == "" {
 					reason = "sin nombre"
 				}
 				trace(id, "Marca descartada: "+c.Name+" — "+reason, c.URL)
@@ -144,7 +151,7 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		}
 		note := ""
 		if accepted == 0 {
-			note = fmt.Sprintf("Sin empresas: la búsqueda propuso %d y ninguna tenía una fuente consultada de su dominio", len(found.Companies))
+			note = fmt.Sprintf("Sin empresas: la búsqueda propuso %d y ninguna tenía un nombre y sitio propio válidos", len(found.Companies))
 		}
 		if _, err = tx.Exec("UPDATE runs SET discovered=true,attempts=0,error=$2::text,status=CASE WHEN $2::text='' THEN status ELSE 'completed' END WHERE id=$1", id, note); err != nil {
 			return err
@@ -169,14 +176,48 @@ func step(conn *sql.Conn, id, campaign int, discovered bool, raw []byte) error {
 		return err
 	}
 	trace(id, "Investigando "+name+" ("+host+")", "")
-	var r Research
-	sources, err := search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), researchInstructions, research, &r)
-	if err != nil {
-		return err
-	}
 	var c Config
 	if err = json.Unmarshal(raw, &c); err != nil {
 		return err
+	}
+	var r Research
+	investigate := func() (map[string]bool, error) {
+		r = Research{}
+		return search(conn, id, fmt.Sprintf("Investigá %s en %s. Campaña: %s. Usá solo fuentes del dominio oficial. Incluí un criterio únicamente si la fuente lo demuestra de forma directa y explícita; ante la duda, omitilo. Tener sitio web, redes sociales o promociones no demuestra inversión en publicidad paga. Invitar a creadoras a inscribirse no demuestra colaboraciones ya realizadas. Organizar eventos o tener una comunidad no es colaborar con creadoras. En evidence devolvé un hecho breve en español por criterio demostrado, usando su nombre exacto. Usá criterion ICP solo si la evidencia confirma mercado e ICP completos. Para decisores profesionales públicos copiá el pasaje literal en quote con nombre, cargo y correo si está publicado. Si no hay email dejalo vacío.", name, host, raw), researchInstructions, research, &r)
+	}
+	sources, err := investigate()
+	if err != nil {
+		return err
+	}
+	if !consultedDomain(host, sources) {
+		trace(id, name+": no se encontró "+host+"; se busca su sitio oficial", "")
+		url, found, err := locate(conn, id, name, c.Market)
+		if err != nil {
+			return err
+		}
+		verified := false
+		if found != "" && found != host {
+			moved, ok, err := relocate(conn, id, company, name, found, url)
+			if err != nil {
+				return err
+			}
+			if ok {
+				trace(id, name+": el sitio correcto es "+found, url)
+				company, host, source = moved, found, url
+				if sources, err = investigate(); err != nil {
+					return err
+				}
+				verified = consultedDomain(host, sources)
+			}
+		}
+		if !verified {
+			trace(id, name+": no se pudo verificar su sitio; no se guarda", "")
+			if _, err = conn.ExecContext(ctx, "UPDATE tasks SET done=true WHERE run_id=$1 AND company_id=$2", id, company); err != nil {
+				return err
+			}
+			_, err = conn.ExecContext(ctx, "UPDATE runs SET attempts=0,error='' WHERE id=$1", id)
+			return err
+		}
 	}
 	weights := map[string]int{}
 	for _, k := range c.Criteria {

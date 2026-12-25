@@ -26,7 +26,7 @@ func reserveCents(model string) (int, error) {
 }
 
 func runBudgetCents() (int, error) {
-	cents, err := strconv.Atoi(env("OPENAI_RUN_BUDGET_CENTS", "80"))
+	cents, err := strconv.Atoi(env("OPENAI_RUN_BUDGET_CENTS", "130"))
 	if err != nil || cents < 1 || cents > 100000 {
 		return 0, errors.New("OPENAI_RUN_BUDGET_CENTS debe estar entre 1 y 100000")
 	}

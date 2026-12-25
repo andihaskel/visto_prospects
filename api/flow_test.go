@@ -103,25 +103,28 @@ func TestCampaignFlow(t *testing.T) {
 		if calls == 3 {
 			payload = Social{Signals: []Signal{{"press", 0, "Nota en un medio", "https://prensa.example/nota"}, {"followers", 90000, "Sin fuente", "https://other.example"}}}
 		}
+		if calls == 5 {
+			payload = object{"url": "https://correct.example/"}
+		}
 		b, _ := json.Marshal(payload)
-		answer, _ := json.Marshal(object{"status": "completed", "output": []object{{"type": "web_search_call", "status": "completed", "action": object{"sources": []object{{"url": site}, {"url": "https://prensa.example/nota"}}}}, {"content": []object{{"type": "output_text", "text": string(b)}}}}})
+		answer, _ := json.Marshal(object{"status": "completed", "output": []object{{"type": "web_search_call", "status": "completed", "action": object{"sources": []object{{"url": site}, {"url": "https://prensa.example/nota"}, {"url": map[bool]string{true: "https://correct.example/", false: site}[calls >= 5]}}}}, {"content": []object{{"type": "output_text", "text": string(b)}}}}})
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(answer)))}, nil
 	})
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		worked, err := tick()
 		if err != nil || !worked {
 			t.Fatalf("etapa %d: %v %v", i, worked, err)
 		}
 	}
-	if calls != 3 {
+	if calls != 7 {
 		t.Fatal(calls)
 	}
 	var ok bool
-	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=1 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=5 AND (SELECT score FROM leads)=100 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
+	err = db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM companies)=3 AND (SELECT count(*) FROM leads)=2 AND (SELECT count(*) FROM contacts)=1 AND (SELECT count(*) FROM evidence)=6 AND (SELECT max(score) FROM leads)=100 AND (SELECT status FROM outreach)='pending' AND (SELECT status FROM runs)='completed'`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("resultados incorrectos", err)
 	}
-	if w := invoke(events, "1", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Marca aceptada") || !strings.Contains(w.Body.String(), "Marca descartada") {
+	if w := invoke(events, "1", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Marca aceptada") || !strings.Contains(w.Body.String(), "el sitio correcto es correct.example") {
 		t.Fatal("falta el desglose", w.Body.String())
 	}
 	w := invoke(review, "1", `{"body":"Mensaje revisado","status":"approved","followup":"2027-01-15"}`)
@@ -164,7 +167,20 @@ func TestCampaignFlow(t *testing.T) {
 		t.Fatal("no se omitió la empresa", status, note, err)
 	}
 	http.DefaultTransport = good
-	calls = 3
+	calls = 7
+
+	// Companies added by hand show up at once and get researched.
+	manual := invoke(add, cid, `{"companies":[{"name":"Manual","url":"https://manual.example"}]}`)
+	if manual.Code != 200 {
+		t.Fatal(manual.Body.String())
+	}
+	var listed bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM leads l JOIN companies c ON c.id=l.company_id WHERE c.domain='manual.example')").Scan(&listed); err != nil || !listed {
+		t.Fatal("la empresa no aparece", err)
+	}
+	if _, err = db.Exec("UPDATE runs SET status='completed' WHERE id=$1", strings.TrimSpace(manual.Body.String())); err != nil {
+		t.Fatal(err)
+	}
 
 	// A timeout may already have incurred charges. On retry the worker must
 	// consult the persisted balance before contacting the provider again.
@@ -186,7 +202,7 @@ func TestCampaignFlow(t *testing.T) {
 	}
 	var stopped bool
 	err = db.QueryRow("SELECT status='budget_exhausted' AND reserved_cents=6 AND budget_cents=6 FROM runs WHERE id=$1", runID).Scan(&stopped)
-	if err != nil || !stopped || calls != 4 {
+	if err != nil || !stopped || calls != 8 {
 		t.Fatal("se envió una solicitud sin presupuesto", err, calls)
 	}
 }

@@ -22,11 +22,13 @@ Next.js y TypeScript sirven un panel en español. El navegador llama a la API po
 
 1. Crear una campaña con criterios que sumen 100 puntos. Ejecutar una búsqueda desde Campaigns.
 2. Go persiste la ejecución y exige una búsqueda web en Responses API. Solicita hasta cinco dominios por ejecución y comunica los ya investigados.
-3. Contrasta las URLs devueltas con las fuentes o citas registradas por la herramienta. Guarda dominios únicos y sus tareas de investigación en una transacción.
+3. Verifica el sitio de cada marca al investigarla. Si la dirección propuesta no aparece, busca el sitio oficial y la corrige; si tampoco, no la guarda. Guarda dominios únicos y sus tareas de investigación en una transacción.
 4. Investiga cada empresa por separado. Los criterios sin evidencia aceptada aportan cero. El ajuste al ICP requiere evidencia del mercado y del perfil. El score suma cada peso como máximo una vez y no supera 50 si el ICP queda sin confirmar. Una empresa que falla tres veces se omite sin detener las demás. Después, una segunda consulta busca validación social fuera del sitio (por defecto 10.000 seguidores, 50 reseñas, prensa o creadoras) y evalúa el estilo de marca si la campaña lo define. Sin ambos, el score tampoco supera 50 ni se prepara un mensaje.
 5. Guarda la evaluación, los hallazgos, los contactos documentados y el checkpoint juntos. Los correos deben figurar en el pasaje devuelto y pertenecer al dominio de la empresa. El modelo interpreta los sitios y la persona revisora puede consultar los originales. El filtro de URLs verifica procedencia, no la veracidad de cada afirmación.
 6. Si confirma el ICP, prepara un mensaje pendiente con un hallazgo y la propuesta de campaña. Desde Outreach se puede editar, aprobar, rechazar y fijar seguimiento. No existe un transporte de envío.
 7. Agent Runs muestra progreso y fallos. La cola reintenta cada etapa hasta tres veces. El advisory lock se libera al desconectarse el worker. Una ejecución interrumpida continúa a partir de sus tareas pendientes. El historial de evidencia se conserva cuando se vuelve a evaluar una empresa.
+
+En Companies se pueden agregar hasta cinco empresas a mano (nombre y sitio). Aparecen de inmediato y se investigan como las demás.
 
 ## Arranque local
 
@@ -71,7 +73,7 @@ Para verificar el proveedor real, seleccionar Visto México, ejecutar la búsque
 
 ## Presupuesto de OpenAI
 
-Cada ejecución nueva toma su límite de OPENAI_RUN_BUDGET_CENTS (centavos de USD, 80 por defecto). Antes de cada solicitud, incluidos los reintentos, el worker reserva saldo en PostgreSQL mediante una actualización atómica. La reserva se conserva incluso ante un reinicio o una respuesta incierta. Agent Runs muestra el saldo reservado y el tope. El importe facturado puede ser menor.
+Cada ejecución nueva toma su límite de OPENAI_RUN_BUDGET_CENTS (centavos de USD, 130 por defecto). Antes de cada solicitud, incluidos los reintentos, el worker reserva saldo en PostgreSQL mediante una actualización atómica. La reserva se conserva incluso ante un reinicio o una respuesta incierta. Agent Runs muestra el saldo reservado y el tope. El importe facturado puede ser menor.
 
 Se limita cada solicitud a una llamada web, 2048 tokens de salida y tarifa estándar. Con gpt-4o-mini se reservan USD 0,06 por solicitud, considerando dos ventanas de 128k tokens a USD 0,15 por millón, el bloque web de 8000 tokens, la llamada web y la salida. Con gpt-4.1 se reservan USD 4,30 por solicitud para su ventana mayor. Los modelos sin tarifa registrada quedan bloqueados. Se deben revisar estas reservas si cambia la tarifa de OpenAI. Los runs anteriores a esta migración carecen de historial de gasto y se detienen antes de otra llamada facturable.
 

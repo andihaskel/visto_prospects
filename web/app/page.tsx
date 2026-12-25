@@ -493,6 +493,53 @@ export default function Page() {
                     </label>
                   ) : null}
                 </div>
+                {tab === "Companies" && (
+                  <form
+                    style={{ padding: "12px 24px" }}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const form = e.currentTarget;
+                      const companies = String(
+                        new FormData(form).get("companies"),
+                      )
+                        .split("\n")
+                        .filter((line) => line.trim())
+                        .map((line) => {
+                          const [name, url = ""] = line.split("|");
+                          const site = url.trim();
+                          return {
+                            name: name.trim(),
+                            url:
+                              !site || site.includes("://")
+                                ? site
+                                : "https://" + site,
+                          };
+                        });
+                      if (
+                        await post("campaigns/" + campaign.id + "/companies", {
+                          companies,
+                        })
+                      ) {
+                        form.reset();
+                        go("Agent Runs");
+                      }
+                    }}
+                  >
+                    <label>
+                      Agregar empresas · una por línea, nombre | sitio web
+                      <textarea
+                        name="companies"
+                        required
+                        rows={3}
+                        style={{ width: "100%" }}
+                        placeholder="Regina Romero | reginaromero.com"
+                      />
+                    </label>
+                    <button disabled={busy || active} className="primary">
+                      Agregar e investigar
+                    </button>
+                  </form>
+                )}
                 {(tab === "Companies" || tab === "Campaigns") && table}
                 {tab === "Contacts" &&
                   (people.length ? (
